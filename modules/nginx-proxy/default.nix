@@ -10,11 +10,6 @@
 in {
   options.roles.nginx-proxy = {
     enable = lib.mkEnableOption "nginx reverse proxy role";
-    workerProcesses = lib.mkOption {
-      type = lib.types.nullOr lib.types.ints.positive;
-      default = null;
-      description = "Worker process count; null leaves nginx unchanged";
-    };
     workerConnections = lib.mkOption {
       type = lib.types.nullOr lib.types.ints.positive;
       default = null;
@@ -124,9 +119,6 @@ in {
       services.nginx = {
         enable = true;
         statusPage = true;
-        prependConfig = lib.mkIf (cfg.workerProcesses != null) ''
-          worker_processes ${toString cfg.workerProcesses};
-        '';
         eventsConfig = lib.mkIf (cfg.workerConnections != null) ''
           worker_connections ${toString cfg.workerConnections};
         '';
@@ -190,7 +182,6 @@ in {
         certs.${fqdn} = {
           domain = "*.${fqdn}";
           inherit (cfg.acme) dnsProvider environmentFile;
-          dnsPropagationCheck = true;
         };
       };
       users.users.nginx.extraGroups = ["acme"];

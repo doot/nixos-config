@@ -43,9 +43,12 @@ in {
   # Disable stub and override default nameservers, pihole use port 53 instead
   networking = {
     nameservers = [network.ips.nix-media-docker network.ips.shitholder]; # override due to disabled stub listener
-    firewall.allowedTCPPorts = [
-      32400 # Plex
-    ];
+    firewall = {
+      checkReversePath = "strict";
+      allowedTCPPorts = [
+        32400 # Plex
+      ];
+    };
   };
   services.resolved.settings.Resolve.DNSStubListener = "no";
 
@@ -162,8 +165,12 @@ in {
   };
 
   services = {
+    nginx.workerProcesses = 4;
+
     ntfy-sh = {
       enable = true;
+      # 2.38.3 includes the proxy rate-limit and Web Push security fixes.
+      package = lib.mkIf (lib.versionOlder pkgs.ntfy-sh.version "2.38.3") pkgs.unstable-small.ntfy-sh;
       # Secret env file providing NTFY_AUTH_USERS + NTFY_AUTH_TOKENS. Generate
       # with `ntfy user hash` (bcrypt) and `ntfy token generate`:
       #   NTFY_AUTH_USERS='hermes...user'
@@ -216,8 +223,6 @@ in {
         CRAWLER_STORE_PDF = "true";
       };
     };
-
-    meilisearch.package = pkgs.meilisearch;
 
     readeck = {
       package = pkgs.unstable.readeck;
@@ -303,7 +308,6 @@ in {
 
     nginx-proxy = {
       enable = true;
-      workerProcesses = 4;
       workerConnections = 10000;
       openFileLimit = {
         soft = 65536;
