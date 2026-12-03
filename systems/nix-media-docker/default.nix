@@ -169,8 +169,14 @@ in {
 
     ntfy-sh = {
       enable = true;
-      # 2.38.3 includes the proxy rate-limit and Web Push security fixes.
-      package = lib.mkIf (lib.versionOlder pkgs.ntfy-sh.version "2.38.3") pkgs.unstable-small.ntfy-sh;
+      # A newer fallback could migrate the database past the stable backport.
+      package = let
+        patchedVersion = "2.38.3";
+        fallback = pkgs.unstable-small.ntfy-sh;
+      in
+        lib.mkIf (lib.versionOlder pkgs.ntfy-sh.version patchedVersion) (
+          assert lib.assertMsg (fallback.version == patchedVersion) "ntfy: expected fallback ${patchedVersion}, got ${fallback.version}; review database compatibility"; fallback
+        );
       # Secret env file providing NTFY_AUTH_USERS + NTFY_AUTH_TOKENS. Generate
       # with `ntfy user hash` (bcrypt) and `ntfy token generate`:
       #   NTFY_AUTH_USERS='hermes...user'
