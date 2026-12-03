@@ -19,9 +19,9 @@
   };
 
   inputs = {
-    nixpkgs.url = "https://channels.nixos.org/nixos-26.05/nixexprs.tar.xz";
-    nixpkgs-unstable.url = "https://channels.nixos.org/nixos-unstable/nixexprs.tar.xz";
-    nixpkgs-unstable-small.url = "https://channels.nixos.org/nixos-unstable-small/nixexprs.tar.xz";
+    nixpkgs.url = "https://channels.nixos.org/nixos-26.11/nixexprs.tar.zst";
+    nixpkgs-unstable.url = "https://channels.nixos.org/nixos-unstable/nixexprs.tar.zst";
+    nixpkgs-unstable-small.url = "https://channels.nixos.org/nixos-unstable-small/nixexprs.tar.zst";
 
     # Keep upstream's dependency pins for ABI compatibility and cache hits.
     devenv.url = "github:cachix/devenv";
@@ -105,9 +105,6 @@
             inherit (prev.stdenv.hostPlatform) system;
             inherit (prev) config;
           };
-          # TODO: Temporary fix to resolve sops-nix build issue. Remove once upstream fix
-          # is in: https://github.com/Mic92/sops-nix/issues/983, https://github.com/Mic92/sops-nix/pull/984 }
-          buildGo125Module = prev.buildGoModule;
         })
       ];
     };
