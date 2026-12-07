@@ -255,6 +255,18 @@ in {
       hermesCfg = config.services.hermes-agent;
       copilotSrc = "${inputs.hermes-labs-plugins}/github-copilot";
       copilotEtc = "hermes/plugins/github-copilot";
+      # The CLI is self-contained; Hermes does not need Karakeep's web server and workers.
+      karakeepCli = pkgs.runCommand "karakeep-cli-${pkgs.karakeep.version}" {nativeBuildInputs = [pkgs.makeWrapper];} ''
+        install -Dm444 ${pkgs.karakeep}/lib/karakeep/apps/cli/dist/index.mjs "$out/lib/karakeep.mjs"
+        makeWrapper ${lib.getExe pkgs.nodejs-slim} "$out/bin/karakeep" \
+          --set XDG_CONFIG_HOME /var/lib/hermes-secrets \
+          --unset KARAKEEP_API_KEY \
+          --set KARAKEEP_SERVER_ADDR https://karakeep.${nmdFqdn} \
+          --add-flags "$out/lib/karakeep.mjs"
+        mkdir -p "$out/share/hermes/skills/karakeep"
+        "$out/bin/karakeep" skill > "$out/share/hermes/skills/karakeep/SKILL.md"
+      '';
+
       # FastMCP 3 requires MCP SDK 1; keep the override local to this server.
       mcpNixos = pkgs.mcp-nixos.override {
         python3Packages =
@@ -488,6 +500,7 @@ in {
             environment_hint = "You are running inside a locked-down NixOS container: no nix daemon, no package managers, and network access restricted to the internet only (no local network).";
             reasoning_effort = "xhigh";
           };
+          skills.external_dirs = ["${karakeepCli}/share/hermes/skills"];
           terminal.cwd = "/var/lib/hermes/workspace";
         };
 
@@ -544,7 +557,7 @@ in {
         environmentFiles = ["/var/lib/hermes-secrets/agent.env"];
 
         # No compilers or package managers visible to the agent.
-        extraPackages = [];
+        extraPackages = [karakeepCli];
 
         # HRR needs NumPy built for Hermes' interpreter.
         extraPythonPackages = [hermesCfg.package.python.pkgs.numpy];
