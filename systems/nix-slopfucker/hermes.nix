@@ -452,6 +452,7 @@ in {
             provider = "holographic";
             user_char_limit = 2750;
           };
+          desktop.font_family = "Fira Code";
           display = {
             skin = "slate";
             compact = true;
@@ -488,7 +489,10 @@ in {
             environment_hint = "You are running inside a locked-down NixOS container: no nix daemon, no package managers, and network access restricted to the internet only (no local network).";
             reasoning_effort = "xhigh";
           };
-          terminal.cwd = "/var/lib/hermes/workspace";
+          terminal = {
+            cwd = "/var/lib/hermes/workspace";
+            font_family = "FiraCode Nerd Font";
+          };
         };
 
         mcpServers = {
