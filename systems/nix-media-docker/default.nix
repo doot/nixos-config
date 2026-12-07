@@ -262,8 +262,8 @@ in {
       # metadata dir is manually configured to "/plex/jellyfin/metadata", but cannot be configured in the service.
       hardwareAcceleration = {
         enable = true;
-        type = "nvenc";
-        device = "/dev/dri/by-path/pci-0000:01:00.0-render";
+        type = "qsv";
+        device = "/dev/dri/renderD128";
       };
     };
 
