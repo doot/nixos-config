@@ -6,6 +6,7 @@
 }: {
   imports = [
     ./hardware-configuration.nix # Include the results of the hardware scan.
+    ./ollama.nix
   ];
 
   environment.systemPackages = with pkgs; [
