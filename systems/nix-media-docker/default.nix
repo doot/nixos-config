@@ -161,7 +161,7 @@ in {
   hardware.graphics = {
     enable = true;
     enable32Bit = true;
-    extraPackages = with pkgs; [intel-media-driver]; # TODO: Might be needed for hardware acceleration in jellyfin, but not sure. Potentially remove, if not needed.
+    extraPackages = with pkgs; [intel-media-driver];
   };
 
   services = {
@@ -262,9 +262,10 @@ in {
       # metadata dir is manually configured to "/plex/jellyfin/metadata", but cannot be configured in the service.
       hardwareAcceleration = {
         enable = true;
-        type = "qsv";
+        type = "vaapi";
         device = "/dev/dri/renderD128";
       };
+      transcoding.enableHardwareEncoding = true;
     };
 
     seerr = {
