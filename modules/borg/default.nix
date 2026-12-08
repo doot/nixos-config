@@ -1,8 +1,4 @@
-# Shared borgbackup job to the NAS. Bakes the boilerplate (RSH, prune policy,
-# compression, remote-path) so each host only declares its own paths + repo.
-#
-# NOTE: borg does not support multiple machines writing to the same repository,
-# so every host MUST use a distinct `repo`.
+# Each host has a separate NAS repository and maintenance schedule.
 {
   config,
   lib,
@@ -10,6 +6,8 @@
 }: let
   cfg = config.roles.borg;
 in {
+  imports = [./maintenance.nix];
+
   options.roles.borg = {
     enable = lib.mkEnableOption "borgbackup job to the NAS";
 
@@ -67,7 +65,7 @@ in {
       # secrets store once that task lands. Unencrypted matches the current posture.
       encryption.mode = "none";
       environment.BORG_RSH = "ssh -o 'StrictHostKeyChecking=no' -o 'BatchMode=yes' -i /root/.ssh/borg_ed25519";
-      extraArgs = ["--remote-path=/usr/local/bin/borg"];
+      extraArgs = ["--remote-path=/usr/local/bin/borg" "--lock-wait=1800"];
       extraCreateArgs = [
         "--stats"
         "--show-rc"

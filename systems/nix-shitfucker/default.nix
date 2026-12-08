@@ -171,6 +171,12 @@
     borg = {
       enable = true;
       jobName = "borg-nsf";
+      maintenance = {
+        checkAt = "Thu 04:00";
+        verifyAt = "Sun *-*-01..07 04:00";
+        sqlite.path = config.services.forgejo.database.path;
+        sqlite.table = "version";
+      };
       repo = "ssh://proxmox-borg@192.168.1.60:2222/volume1/proxmox-nfs/borg-nsf";
       paths = [
         "/var/lib/forgejo" # git repos, LFS, and the forgejo sqlite DB
