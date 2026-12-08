@@ -1,0 +1,87 @@
+diff --git a/packages/shared/customFetch.ts b/packages/shared/customFetch.ts
+index c39fd71..cac7d96 100644
+--- a/packages/shared/customFetch.ts
++++ b/packages/shared/customFetch.ts
+@@ -6,6 +6,11 @@ import { Agent, Dispatcher, ProxyAgent, fetch as undiciFetch } from "undici";
+ const dispatchers = new Map<string, Dispatcher>();
+
+-function getDispatcher(timeoutMs: number, proxyUrl?: string): Dispatcher {
+-  const key = `${proxyUrl ?? ""}:${timeoutMs}`;
++type Transport = string | { socketPath: string };
++
++function getDispatcher(timeoutMs: number, transport?: Transport): Dispatcher {
++  const proxyUrl = typeof transport === "string" ? transport : undefined;
++  const socketPath =
++    typeof transport === "object" ? transport.socketPath : undefined;
++  const key = JSON.stringify([timeoutMs, proxyUrl, socketPath]);
+   let dispatcher = dispatchers.get(key);
+   if (!dispatcher) {
+@@ -13,5 +18,5 @@ function getDispatcher(timeoutMs: number, proxyUrl?: string): Dispatcher {
+     dispatcher = proxyUrl
+       ? new ProxyAgent({ uri: proxyUrl, ...opts })
+-      : new Agent(opts);
++      : new Agent({ ...opts, socketPath });
+     dispatchers.set(key, dispatcher);
+   }
+@@ -25,11 +30,16 @@ function getDispatcher(timeoutMs: number, proxyUrl?: string): Dispatcher {
+ export function createCustomFetch(
+   timeoutMs: number,
+-  proxyUrl?: string,
++  transport?: Transport,
+ ): typeof fetch {
+-  const dispatcher = getDispatcher(timeoutMs, proxyUrl);
++  const dispatcher = getDispatcher(timeoutMs, transport);
++  // A socket URL identifies the final peer, not the start of a redirect chain.
++  const unixOptions =
++    typeof transport === "object" ? { redirect: "error" as const } : {};
+   return ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+     undiciFetch(
+       input as Parameters<typeof undiciFetch>[0],
+-      { ...init, dispatcher } as Parameters<typeof undiciFetch>[1],
++      { ...init, ...unixOptions, dispatcher } as Parameters<
++        typeof undiciFetch
++      >[1],
+     )) as unknown as typeof fetch;
+ }
+diff --git a/packages/shared/inference.ts b/packages/shared/inference.ts
+index 9bd6822..71b0d90 100644
+--- a/packages/shared/inference.ts
++++ b/packages/shared/inference.ts
+@@ -451,4 +451,23 @@ export interface OllamaInferenceConfig {
+ }
+
++function ollamaEndpoint(baseUrl: string) {
++  if (!/^unix:/i.test(baseUrl) && URL.parse(baseUrl)?.protocol !== "unix:") {
++    return { host: baseUrl };
++  }
++  // Read the original path: URL.pathname would normalize dot segments before
++  // the filesystem resolves symlinks, and omits query and fragment delimiters.
++  const path = /^unix:\/\/(\/[^/?#][^?#]*)$/i.exec(baseUrl)?.[1];
++  if (!path || /%2f/i.test(path)) {
++    throw new Error("Expected OLLAMA_BASE_URL=unix:///absolute/socket/path");
++  }
++  const socketPath = decodeURIComponent(path);
++  // Linux sockaddr_un.sun_path includes the terminating NUL in its 108 bytes.
++  if (socketPath.includes("\0") || Buffer.byteLength(socketPath) > 107) {
++    throw new Error("Invalid Unix socket path in OLLAMA_BASE_URL");
++  }
++  // The SDK builds HTTP request URLs; the dispatcher alone selects the peer.
++  return { host: "http://localhost", transport: { socketPath } };
++}
++
+ export class OllamaInferenceClient implements InferenceClient {
+   ollama: Ollama;
+@@ -457,7 +476,11 @@ export class OllamaInferenceClient implements InferenceClient {
+   constructor(config: OllamaInferenceConfig) {
+     this.config = config;
++    const { host, transport } = ollamaEndpoint(config.baseUrl);
+     this.ollama = new Ollama({
+-      host: config.baseUrl,
+-      fetch: createCustomFetch(serverConfig.inference.fetchTimeoutSec * 1000),
++      host,
++      fetch: createCustomFetch(
++        serverConfig.inference.fetchTimeoutSec * 1000,
++        transport,
++      ),
+     });
+   }

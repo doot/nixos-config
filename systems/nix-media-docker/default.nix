@@ -20,6 +20,8 @@ in {
     (modulesPath + "/virtualisation/proxmox-lxc.nix")
     ./hardware-configuration.nix # Include the results of the hardware scan.
     ./hermes.nix
+    ./karakeep-inference.nix
+    ./karakeep-inference-tunnel.nix
   ];
 
   environment.systemPackages = with pkgs; [
@@ -209,7 +211,6 @@ in {
     };
 
     karakeep = {
-      package = pkgs.unstable-small.karakeep;
       enable = true;
       browser.enable = true;
       meilisearch.enable = true;

@@ -1,0 +1,287 @@
+diff --git i/apps/workers/workers/inference/tagging.ts w/apps/workers/workers/inference/tagging.ts
+index 5c396af..1720a4b 100644
+--- i/apps/workers/workers/inference/tagging.ts
++++ w/apps/workers/workers/inference/tagging.ts
+@@ -10,6 +10,7 @@ import type {
+ import type { ZTagStyle } from "@karakeep/shared/types/users";
+ import { db } from "@karakeep/db";
+ import {
++  bookmarkLinks,
+   bookmarks,
+   bookmarkTags,
+   customPrompts,
+@@ -28,6 +29,7 @@ import logger from "@karakeep/shared/logger";
+ import { buildImagePrompt } from "@karakeep/shared/prompts";
+ import { buildTextPrompt } from "@karakeep/shared/prompts.server";
+ import { DequeuedJob, EnqueueOptions } from "@karakeep/shared/queueing";
++import { BookmarkTypes } from "@karakeep/shared/types/bookmarks";
+ import { RuleEngine } from "@karakeep/trpc/lib/ruleEngine";
+ import { Bookmark } from "@karakeep/trpc/models/bookmarks";
+ import { WebhooksService } from "@karakeep/trpc/models/webhooks.service";
+@@ -381,30 +383,32 @@ async function inferTags(
+     return null;
+   }
+
++  const strict = serverConfig.inference.linksExistingTagsOnly;
+   try {
+-    let tags = openAIResponseSchema.parse(
++    const tags = openAIResponseSchema.parse(
+       parseJsonFromLLMResponse(response.response),
+     ).tags;
++    const result = strict
++      ? ` (proposed tags: ${tags.length})`
++      : ` and inferred: ${tags}`;
+     logger.info(
+-      `[inference][${jobId}] Inferring tag for bookmark "${bookmark.id}" used ${response.totalTokens} tokens and inferred: ${tags}`,
++      `[inference][${jobId}] Inferring tag for bookmark "${bookmark.id}" used ${response.totalTokens} tokens${result}`,
+     );
+
+-    // Sometimes the tags contain the hashtag symbol, let's strip them out if they do.
+-    // Additionally, trim the tags to prevent whitespaces at the beginning/the end of the tag.
+-    tags = tags.map((t) => {
+-      let tag = t;
+-      if (tag.startsWith("#")) {
+-        tag = t.slice(1);
+-      }
+-      return tag.trim();
+-    });
+     addLogFields<"inferenceWorker.run">({
+       "inference.tagging.num_generated_tags": tags.length,
+       "inference.total_tokens": response.totalTokens,
+     });
+
+-    return tags;
++    // Strict matching needs the original spelling, including a literal leading '#'.
++    return strict
++      ? tags
++      : tags.map((tag) => (tag.startsWith("#") ? tag.slice(1) : tag).trim());
+   } catch (e) {
++    if (strict)
++      throw new Error(
++        `[inference][${jobId}] Invalid tagging response: expected JSON with a tags array of strings`,
++      );
+     const responseSneak = response.response.substring(0, 20);
+     throw new Error(
+       `[inference][${jobId}] The model ignored our prompt and didn't respond with the expected JSON: ${JSON.stringify(e)}. Here's a sneak peak from the response: ${responseSneak}`,
+@@ -412,13 +416,51 @@ async function inferTags(
+   }
+ }
+
++function selectedOwnerTags(
++  reader: Pick<typeof db, "select">,
++  userId: string,
++  ids: string[],
++) {
++  return reader
++    .select({
++      id: bookmarkTags.id,
++      name: bookmarkTags.name,
++      normalizedName: bookmarkTags.normalizedName,
++    })
++    .from(bookmarkTags)
++    .where(and(eq(bookmarkTags.userId, userId), inArray(bookmarkTags.id, ids)))
++    .all();
++}
++
++type SelectedTag = ReturnType<typeof selectedOwnerTags>[number];
++
++function tagLookup(tags: SelectedTag[]) {
++  const { normalizeTag } = tagNormalizer();
++  const exact = new Map<string, SelectedTag>();
++  const normalized = new Map<string, SelectedTag | null>();
++  for (const tag of tags) {
++    exact.set(tag.name, tag);
++    const key = normalizeTag(tag.name);
++    // SQLite lower() and JS can disagree on Unicode. Only fall back when
++    // the key is non-empty, agrees with the DB, and identifies one label.
++    if (key)
++      normalized.set(
++        key,
++        normalized.has(key) || key !== tag.normalizedName ? null : tag,
++      );
++  }
++  return (name: string) =>
++    exact.get(name) ?? normalized.get(normalizeTag(name));
++}
++
+ async function connectTags(
+   bookmarkId: string,
+   inferredTags: string[],
+   userId: string,
++  offeredTags?: SelectedTag[],
+ ) {
+   if (inferredTags.length == 0) {
+-    return;
++    return false;
+   }
+
+   // This transaction reads before writing, so reserve the writer slot before
+@@ -427,6 +469,46 @@ async function connectTags(
+     (tx) => {
+       // Attempt to match exiting tags with the new ones
+       const { matchedTagIds, notFoundTagNames } = (() => {
++        if (offeredTags) {
++          // A selection, tag name, or tag ID can change while the model runs.
++          const owner = tx
++            .select({
++              ids: users.curatedTagIds,
++              enabled: users.autoTaggingEnabled,
++            })
++            .from(bookmarks)
++            .innerJoin(users, eq(bookmarks.userId, users.id))
++            .innerJoin(bookmarkLinks, eq(bookmarkLinks.id, bookmarks.id))
++            .where(
++              and(
++                eq(bookmarks.id, bookmarkId),
++                eq(users.id, userId),
++                eq(bookmarks.type, BookmarkTypes.LINK),
++                eq(bookmarkLinks.readerViewStatus, "readable"),
++              ),
++            )
++            .get();
++          const selected = owner?.enabled === false ? [] : (owner?.ids ?? []);
++          // Resolve independently: intersecting the lists first can hide a collision.
++          const offered = tagLookup(offeredTags);
++          const current = tagLookup(selectedOwnerTags(tx, userId, selected));
++          const matchedTagIds: string[] = [];
++          for (const proposal of inferredTags) {
++            const original = offered(proposal);
++            const tag = current(proposal);
++            if (
++              original &&
++              tag &&
++              original.id === tag.id &&
++              original.name === tag.name
++            )
++              matchedTagIds.push(tag.id);
++          }
++          return {
++            matchedTagIds,
++            notFoundTagNames: [],
++          };
++        }
+         const { normalizeTag } = tagNormalizer();
+         const normalizedInferredTags = inferredTags.map((t) => ({
+           originalTag: t,
+@@ -458,6 +540,10 @@ async function connectTags(
+         return { matchedTagIds, notFoundTagNames };
+       })();
+
++      if (offeredTags && matchedTagIds.length === 0) {
++        return { detachedTags: [], attachedTags: [] };
++      }
++
+       // Create tags that didn't exist previously
+       let newTagIds: string[] = [];
+       if (notFoundTagNames.length > 0) {
+@@ -511,6 +597,8 @@ async function connectTags(
+     { behavior: "immediate" },
+   );
+
++  if (offeredTags && !res.attachedTags.length && !res.detachedTags.length)
++    return false;
+   await RuleEngine.triggerOnEvent(userId, bookmarkId, [
+     ...res.detachedTags.map((t) => ({
+       type: "tagRemoved" as const,
+@@ -521,6 +609,7 @@ async function connectTags(
+       tagId: t.tagId,
+     })),
+   ]);
++  return true;
+ }
+
+ async function fetchBookmark(linkId: string) {
+@@ -646,6 +735,14 @@ export async function runTagging(
+     );
+   }
+
++  const strict = serverConfig.inference.linksExistingTagsOnly;
++  if (
++    strict &&
++    (bookmark.type !== BookmarkTypes.LINK ||
++      bookmark.link?.readerViewStatus !== "readable")
++  ) {
++    return;
++  }
+   // Check user-level preference
+   const userSettings = await db.query.users.findFirst({
+     where: eq(users.id, bookmark.userId),
+@@ -665,18 +762,15 @@ export async function runTagging(
+   }
+
+   // Resolve curated tag names if configured
+-  let curatedTagNames: string[] | undefined;
++  let curatedTags: SelectedTag[] | undefined;
+   let potentialRelevantTags: string[] | undefined = undefined;
+   if (userSettings?.curatedTagIds && userSettings.curatedTagIds.length > 0) {
+-    const tags = await db.query.bookmarkTags.findMany({
+-      where: and(
+-        eq(bookmarkTags.userId, bookmark.userId),
+-        inArray(bookmarkTags.id, userSettings.curatedTagIds),
+-      ),
+-      columns: { name: true },
+-    });
+-    curatedTagNames = tags.map((t) => t.name);
+-  } else {
++    curatedTags = selectedOwnerTags(
++      db,
++      bookmark.userId,
++      userSettings.curatedTagIds,
++    );
++  } else if (!strict) {
+     // If no curated tags are configured, try to find some potentially relevant tags
+     try {
+       potentialRelevantTags =
+@@ -693,6 +787,8 @@ export async function runTagging(
+     }
+   }
+
++  if (strict && !curatedTags?.length) return;
++
+   logger.info(
+     `[inference][${jobId}] Starting an inference job for bookmark with id "${bookmark.id}"`,
+   );
+@@ -704,7 +800,7 @@ export async function runTagging(
+     job.abortSignal,
+     userSettings?.tagStyle ?? "as-generated",
+     userSettings?.inferredTagLang ?? serverConfig.inference.inferredTagLang,
+-    curatedTagNames,
++    curatedTags?.map((t) => t.name),
+     potentialRelevantTags,
+   );
+
+@@ -715,7 +811,13 @@ export async function runTagging(
+     return;
+   }
+
+-  await connectTags(bookmarkId, tags, bookmark.userId);
++  const connected = await connectTags(
++    bookmarkId,
++    tags,
++    bookmark.userId,
++    strict ? curatedTags : undefined,
++  );
++  if (strict && !connected) return;
+
+   // Propagate priority to child jobs
+   const enqueueOpts: EnqueueOptions = {
+diff --git i/packages/shared/config.ts w/packages/shared/config.ts
+index fde7056..f45b125 100644
+--- i/packages/shared/config.ts
++++ w/packages/shared/config.ts
+@@ -106,6 +106,7 @@ const allEnv = z.object({
+     .enum(["structured", "json", "plain"])
+     .default("structured"),
+   INFERENCE_ENABLE_AUTO_TAGGING: stringBool("true"),
++  INFERENCE_LINKS_EXISTING_TAGS_ONLY: stringBool("false"),
+   INFERENCE_ENABLE_AUTO_SUMMARIZATION: stringBool("false"),
+   OCR_CACHE_DIR: z.string().optional(),
+   OCR_LANGS: z
+@@ -452,6 +453,7 @@ const serverConfigSchema = allEnv.transform((val, ctx) => {
+             : ("plain" as const)
+           : val.INFERENCE_OUTPUT_SCHEMA,
+       enableAutoTagging: val.INFERENCE_ENABLE_AUTO_TAGGING,
++      linksExistingTagsOnly: val.INFERENCE_LINKS_EXISTING_TAGS_ONLY,
+       enableAutoSummarization: val.INFERENCE_ENABLE_AUTO_SUMMARIZATION,
+     },
+     chat: {
