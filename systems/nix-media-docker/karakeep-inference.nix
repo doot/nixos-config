@@ -11,6 +11,7 @@
   allProviders = cloudProviders ++ ["OLLAMA_BASE_URL"];
   policy = pkgs.writeText "karakeep-inference-policy.env" ''
     INFERENCE_ENABLE_AUTO_TAGGING=${lib.boolToString tunnel.enable}
+    INFERENCE_LINKS_EXISTING_TAGS_ONLY=${lib.boolToString tunnel.enable}
     INFERENCE_ENABLE_AUTO_SUMMARIZATION=false
     EMBEDDING_ENABLE_AUTO_INDEXING=false
     OCR_USE_LLM=false
@@ -28,19 +29,24 @@
     INFERENCE_JOB_TIMEOUT_SEC=180
     INFERENCE_FETCH_TIMEOUT_SEC=150
     INFERENCE_OUTPUT_SCHEMA=structured
-    INFERENCE_LINKS_EXISTING_TAGS_ONLY=true
   '';
 in {
   services.karakeep.package =
     if tunnel.enable
     then
       upstream.overrideAttrs (old: {
-        patches = (old.patches or []) ++ [./karakeep/existing-tags.patch ./karakeep/ollama-unix.patch];
+        patches = (old.patches or []) ++ [./karakeep/existing-tags.patch ./karakeep/ollama-unix.patch ./karakeep/settings-nav.patch];
+        preBuild =
+          (old.preBuild or "")
+          + ''
+            (cd apps/web && DATA_DIR="$TMPDIR" node ../../node_modules/vitest/vitest.mjs run --maxWorkers=1 components/settings/settingsNav.test.ts)
+          '';
         postPatch =
           old.postPatch
           + ''
             cp ${./karakeep/tagging.strict.test.ts} apps/workers/workers/inference/tagging.strict.test.ts
             cp ${./karakeep/ollama-unix.test.ts} apps/workers/workers/inference/ollama-unix.test.ts
+            cp ${./karakeep/settingsNav.test.ts} apps/web/components/settings/settingsNav.test.ts
             substituteInPlace apps/workers/package.json \
               --replace-fail '"build": "tsdown"' '"build": "DATA_DIR=$TMPDIR vitest run --maxWorkers=1 workers/inference/tagging.strict.test.ts workers/inference/ollama-unix.test.ts && tsdown"'
           '';

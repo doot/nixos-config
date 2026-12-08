@@ -138,6 +138,7 @@
     formatter.x86_64-linux = nixpkgs.legacyPackages.x86_64-linux.alejandra;
 
     checks.x86_64-linux = {
+      karakeep-inference = import ./tests/karakeep-inference.nix {inherit inputs unstableOverlay;};
       neovim-role = import ./tests/neovim-role.nix {host = self.nixosConfigurations.${host_slop};};
       neovim-treesitter = import ./tests/neovim-treesitter.nix {host = self.nixosConfigurations.${host_slop};};
       hermes-webapp = import ./tests/hermes-webapp.nix {inherit inputs;};
