@@ -267,11 +267,11 @@
         "uv2nix": "uv2nix"
       },
       "locked": {
-        "lastModified": 1796750791,
-        "narHash": "sha256-oGKl9qTHwe9rHi4J8owrAZLBIZtC2T3K6dpZbs6Pnpo=",
+        "lastModified": 1796755534,
+        "narHash": "sha256-pBOJh1Tp2vbLp1cATHx32+lDaPpl9UCr9OZmuGCaaQM=",
         "owner": "NousResearch",
         "repo": "hermes-agent",
-        "rev": "767290446e82543791c06e565b9ebbdfed72c5d4",
+        "rev": "d1a615bcb88594c1f638f8056538521fc89826f3",
         "type": "github"
       },
       "original": {
@@ -525,11 +525,11 @@
     },
     "nixpkgs-unstable-small": {
       "locked": {
-        "lastModified": 1796723397,
-        "narHash": "sha256-9e4g6kVHEroww8MxokHz979rUN6jJwi5CcEi5SQjfHg=",
-        "rev": "9aa2ed1cc2cd64eb23d046ac943f5fa9c95ac1ea",
+        "lastModified": 1796754155,
+        "narHash": "sha256-lfanOPV2LwBuYZdsH2qCtBpn8HQ1Uv0n8zHpo6gV9R4=",
+        "rev": "76e5f03029dfcfad3daca73b0818d87b838c54f1",
         "type": "tarball",
-        "url": "https://releases.nixos.org/nixos/unstable-small/nixos-27.05pre1138776.9aa2ed1cc2cd/nixexprs.tar.zst"
+        "url": "https://releases.nixos.org/nixos/unstable-small/nixos-27.05pre1138996.76e5f03029df/nixexprs.tar.zst"
       },
       "original": {
         "type": "tarball",
@@ -573,11 +573,11 @@
       },
       "locked": {
         "dir": "priv",
-        "lastModified": 1796690521,
-        "narHash": "sha256-yOvLYJY0etmYKk3jyhFmzqkFqgA5X1vnH4yQtqlbVaQ=",
+        "lastModified": 1796751144,
+        "narHash": "sha256-f/eI0aIUow0NT5zuXho5ZYnImY9Iz4eS0td31Z0c1Ro=",
         "owner": "doot",
         "repo": "nixos-config",
-        "rev": "9503a4ae55d6edcc6dee0ad7450e543c8844fbe8",
+        "rev": "0cca0a93162744f76103e8c08f1f6c0b673ddae2",
         "type": "github"
       },
       "original": {
