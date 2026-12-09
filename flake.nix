@@ -138,8 +138,6 @@
     formatter.x86_64-linux = nixpkgs.legacyPackages.x86_64-linux.alejandra;
 
     checks.x86_64-linux = {
-      borg-alerts = import ./tests/borg-alerts.nix {host = self.nixosConfigurations.${host_nmd};};
-      borg-maintenance = import ./tests/borg-maintenance.nix {host = self.nixosConfigurations.${host_nmd};};
       neovim-role = import ./tests/neovim-role.nix {host = self.nixosConfigurations.${host_slop};};
       neovim-treesitter = import ./tests/neovim-treesitter.nix {host = self.nixosConfigurations.${host_slop};};
       hermes-webapp = import ./tests/hermes-webapp.nix {inherit inputs;};

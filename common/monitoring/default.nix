@@ -10,7 +10,6 @@
   nsf_fqdn = network.hosts.nix-shitfucker.fqdn;
   sh_fqdn = network.hosts.synology.fqdn;
   pve_fqdn = network.hosts.proxmox.fqdn;
-  prometheusUid = "zfMLV6SGz"; # Keep existing dashboards and alerts on the same data source.
 in {
   # This is necessary since the NixOS Prometheus services does not have an easy way to set the data directory
   fileSystems."/var/lib/prometheus2/data" = {
@@ -92,16 +91,10 @@ in {
           enableMigration = true;
         };
       };
-      provision.alerting.rules.settings = import ./borg-alerts.nix {
-        inherit lib prometheusUid;
-        inherit (network) hosts;
-        inherit (config.services.prometheus.exporters.systemd) port;
-      };
       # provision.datasources.settings.deleteDatasources = [{name="Prometheus2"; orgId = 1;}];
       provision.datasources.settings.datasources = [
         {
           name = "Prometheus";
-          uid = prometheusUid;
           type = "prometheus";
           access = "proxy";
           url = "https://prom.${fqdn}";
