@@ -98,9 +98,13 @@ in {
 
     systemd = {
       services = {
-        # After= waits for backup completion when both services have been queued.
-        "borgbackup-job-${cfg.jobName}".serviceConfig.Type = "oneshot";
+        "borgbackup-job-${cfg.jobName}" = {
+          # After= waits for backup completion when both services have been queued.
+          serviceConfig.Type = "oneshot";
+          restartIfChanged = false;
+        };
         borgbackup-verify = {
+          inherit (backup) restartIfChanged;
           description = "Verify the ${cfg.jobName} Borg repository";
           startAt = cfg.verifyAt;
           wants = ["network-online.target"];
