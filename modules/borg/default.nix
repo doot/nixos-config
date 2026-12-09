@@ -75,7 +75,7 @@ in {
       # secrets store once that task lands. Unencrypted matches the current posture.
       encryption.mode = "none";
       environment.BORG_RSH = "ssh -o 'StrictHostKeyChecking=no' -o 'BatchMode=yes' -i /root/.ssh/borg_ed25519";
-      extraArgs = ["--remote-path=/usr/local/bin/borg"];
+      extraArgs = ["--remote-path=/usr/local/bin/borg" "--lock-wait=21600"];
       extraCreateArgs = [
         "--stats"
         "--show-rc"
@@ -98,7 +98,7 @@ in {
 
     systemd = {
       services = {
-        # Let a missed daily backup finish before verification when both timers catch up.
+        # After= waits for backup completion when both services have been queued.
         "borgbackup-job-${cfg.jobName}".serviceConfig.Type = "oneshot";
         borgbackup-verify = {
           description = "Verify the ${cfg.jobName} Borg repository";
