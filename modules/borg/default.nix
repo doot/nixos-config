@@ -6,9 +6,12 @@
 {
   config,
   lib,
+  pkgs,
   ...
 }: let
   cfg = config.roles.borg;
+  job = config.services.borgbackup.jobs.${cfg.jobName};
+  backup = config.systemd.services."borgbackup-job-${cfg.jobName}";
 in {
   options.roles.borg = {
     enable = lib.mkEnableOption "borgbackup job to the NAS";
@@ -26,6 +29,11 @@ in {
     paths = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       description = "Paths to back up.";
+    };
+
+    verifyAt = lib.mkOption {
+      type = lib.types.str;
+      description = "Systemd calendar for full Borg repository verification.";
     };
 
     preHook = lib.mkOption {
@@ -67,7 +75,7 @@ in {
       # secrets store once that task lands. Unencrypted matches the current posture.
       encryption.mode = "none";
       environment.BORG_RSH = "ssh -o 'StrictHostKeyChecking=no' -o 'BatchMode=yes' -i /root/.ssh/borg_ed25519";
-      extraArgs = ["--remote-path=/usr/local/bin/borg"];
+      extraArgs = ["--remote-path=/usr/local/bin/borg" "--lock-wait=21600"];
       extraCreateArgs = [
         "--stats"
         "--show-rc"
@@ -86,6 +94,29 @@ in {
       compression = "auto,zstd";
       startAt = "daily";
       persistentTimer = true;
+    };
+
+    systemd = {
+      services = {
+        "borgbackup-job-${cfg.jobName}" = {
+          # After= waits for backup completion when both services have been queued.
+          serviceConfig.Type = "oneshot";
+          restartIfChanged = false;
+        };
+        borgbackup-verify = {
+          inherit (backup) restartIfChanged;
+          description = "Verify the ${cfg.jobName} Borg repository";
+          startAt = cfg.verifyAt;
+          wants = ["network-online.target"];
+          after = ["network-online.target" backup.name];
+          path = [pkgs.openssh];
+          serviceConfig = {
+            inherit (backup.serviceConfig) Type User Group ProtectSystem ReadWritePaths PrivateTmp IOSchedulingClass;
+            ExecStart = "/run/current-system/sw/bin/${job.wrapper} check --verify-data --info";
+          };
+        };
+      };
+      timers.borgbackup-verify.timerConfig.Persistent = true;
     };
   };
 }
