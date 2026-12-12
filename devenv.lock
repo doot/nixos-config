@@ -10,11 +10,11 @@
         "systems": "systems"
       },
       "locked": {
-        "lastModified": 1796414499,
-        "narHash": "sha256-FY2vTkyG1L+PPAJKcDoBJHtKRPUSk6D642BSVqLA2X0=",
+        "lastModified": 1797019289,
+        "narHash": "sha256-0mSgWK7rosatQQUz+OcnRHe6BK6+/gGQeSYIIYCSoXk=",
         "owner": "sadjow",
         "repo": "claude-code-nix",
-        "rev": "1d5632bc351b8adf13b8f04ca828da77ca5a9011",
+        "rev": "7039c3c613906767af5b0cefcb6509451ee4d3f4",
         "type": "github"
       },
       "original": {
@@ -26,11 +26,11 @@
     "devenv": {
       "locked": {
         "dir": "src/modules",
-        "lastModified": 1796740654,
-        "narHash": "sha256-GS9GgOOxmHND840C9dCrzW5W3h+AhOyv/QcPirlQDN4=",
+        "lastModified": 1796989188,
+        "narHash": "sha256-GXLmgvL+q1HcOgZ0b92wYxSNJJbY7z+E5nJaZRQ1ksY=",
         "owner": "cachix",
         "repo": "devenv",
-        "rev": "8df36949b795a417822b1ae48952e6d3e09fdb24",
+        "rev": "228d42243057648c20f75ce14b8b73ec2368f96c",
         "type": "github"
       },
       "original": {
@@ -46,11 +46,11 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1796756997,
-        "narHash": "sha256-iXp2KnYWb8XJtS3QcRhi0UnSPDFIShrRS3/oCLh/kqk=",
+        "lastModified": 1797052385,
+        "narHash": "sha256-VfDiqj8SXwj7i8G9dC/Ncw08rRSUycMv8oXtHz4medw=",
         "owner": "doot",
         "repo": "devenv-base",
-        "rev": "6bb7bfa960e4de1f47ffa1b729bf544cf0221434",
+        "rev": "d48ed70a68fbf83adbf6d2b032f2de1a85492997",
         "type": "github"
       },
       "original": {
@@ -67,11 +67,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796757040,
-        "narHash": "sha256-4WxXRfWurtJ8/ljnZxOwoVSVSi1204HYkQFDP7cG518=",
+        "lastModified": 1797052434,
+        "narHash": "sha256-5waZMHv1ZRlOYWLVWS3JR3IFPYzQkxrDHNOqQgeNdwc=",
         "ref": "refs/heads/main",
-        "rev": "eb56cd63cff99f3eab2db453c5f6ece35f1ddd50",
-        "revCount": 29,
+        "rev": "37dac260c171a061a71324f43c379eb6bc4ad2a5",
+        "revCount": 30,
         "type": "git",
         "url": "ssh://git@github.com/doot/devenv-priv"
       },
@@ -121,11 +121,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795742716,
-        "narHash": "sha256-ddfB/7u6gJk6VjxNOZit/MZssPhnFzC8BI5lfp6TuIk=",
+        "lastModified": 1796777749,
+        "narHash": "sha256-qcyNjaO/v0malsq7dh6Q8xyRVg1Q5GuRKPokD8iQVCM=",
         "owner": "cachix",
         "repo": "git-hooks.nix",
-        "rev": "26f3f17f0d64137a569aa30ad953a59ab6662be2",
+        "rev": "98ad280009bf252197b1ea9f47830b1792c48659",
         "type": "github"
       },
       "original": {
@@ -143,11 +143,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795742716,
-        "narHash": "sha256-ddfB/7u6gJk6VjxNOZit/MZssPhnFzC8BI5lfp6TuIk=",
+        "lastModified": 1796777749,
+        "narHash": "sha256-qcyNjaO/v0malsq7dh6Q8xyRVg1Q5GuRKPokD8iQVCM=",
         "owner": "cachix",
         "repo": "git-hooks.nix",
-        "rev": "26f3f17f0d64137a569aa30ad953a59ab6662be2",
+        "rev": "98ad280009bf252197b1ea9f47830b1792c48659",
         "type": "github"
       },
       "original": {
@@ -250,11 +250,11 @@
         "nixpkgs": "nixpkgs_2"
       },
       "locked": {
-        "path": "/nix/store/idawqqfbwrlmh7hy2089g4krf1z757mq-source",
+        "path": "/nix/store/3mrkn20hyb812wiqkwiq82r0b8yzxqsf-source",
         "type": "path"
       },
       "original": {
-        "path": "/nix/store/idawqqfbwrlmh7hy2089g4krf1z757mq-source",
+        "path": "/nix/store/3mrkn20hyb812wiqkwiq82r0b8yzxqsf-source",
         "type": "path"
       }
     },
