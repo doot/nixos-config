@@ -266,16 +266,6 @@ in {
         mkdir -p "$out/share/hermes/skills/karakeep"
         "$out/bin/karakeep" skill > "$out/share/hermes/skills/karakeep/SKILL.md"
       '';
-
-      # FastMCP 3 requires MCP SDK 1; keep the override local to this server.
-      mcpNixos = pkgs.mcp-nixos.override {
-        python3Packages =
-          (pkgs.python3.override {
-            packageOverrides = _: prev: {
-              mcp = prev.mcp_1;
-            };
-          }).pkgs;
-      };
     in {
       imports = [
         inputs.hermes-agent.nixosModules.default
@@ -339,7 +329,7 @@ in {
         btop
         dig
         iperf3
-        mcpNixos
+        mcp-nixos
         shellcheck
         lua-language-server
         basedpyright
@@ -413,7 +403,7 @@ in {
       services.hermes-agent = {
         enable = true;
         package = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.minimal;
-        extraDependencyGroups = ["matrix"];
+        extraDependencyGroups = ["matrix" "matrix-e2ee"];
 
         # CLI on the container PATH + HERMES_HOME exported, so the machinectl
         # TUI wrapper and the gateway share one state dir.
@@ -432,7 +422,7 @@ in {
         settings = {
           # Hand-bumped: managed installs refuse the config writes that would
           # otherwise advance this on update.
-          _config_version = 52;
+          _config_version = 57;
 
           model = {
             provider = "copilot";
@@ -506,7 +496,7 @@ in {
 
         mcpServers = {
           nixos = {
-            command = "${mcpNixos}/bin/mcp-nixos";
+            command = "${pkgs.mcp-nixos}/bin/mcp-nixos";
             args = ["--"];
           };
           # TODO: Re-enable after memory issues are sorted out. Each spawned process consumes 4-8 GB of memory, even before it does anything...
