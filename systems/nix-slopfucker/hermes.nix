@@ -426,7 +426,7 @@ in {
 
           model = {
             provider = "copilot";
-            default = "gpt-6.2-astra";
+            default = "gpt-6.3-astra";
           };
           context = {
             engine = "lcm";
