@@ -253,6 +253,7 @@ in {
       ...
     }: let
       hermesCfg = config.services.hermes-agent;
+      hermesVersion = lib.importJSON ./hermes-version.json;
       copilotSrc = "${inputs.hermes-labs-plugins}/github-copilot";
       copilotEtc = "hermes/plugins/github-copilot";
       # The CLI is self-contained; Hermes does not need Karakeep's web server and workers.
@@ -402,7 +403,11 @@ in {
       # ── THE Hermes config — single source of truth, defined once, here ────
       services.hermes-agent = {
         enable = true;
-        package = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.minimal;
+        package = assert lib.assertMsg (hermesVersion.rev == inputs.hermes-agent.rev)
+        "Hermes version metadata is stale. Run ./scripts/update-hermes-version.sh";
+          inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.minimal.override {
+            inherit (hermesVersion) version distance;
+          };
         extraDependencyGroups = ["matrix" "matrix-e2ee"];
 
         # CLI on the container PATH + HERMES_HOME exported, so the machinectl

@@ -3,7 +3,10 @@
   pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
   network = import ../common/network.nix;
   fqdn = network.hosts.nix-media-docker.fqdn;
-  settings = inputs.self.nixosConfigurations.nix-slopfucker.config.containers.hermes.config.services.hermes-agent.settings;
+  hermes = inputs.self.nixosConfigurations.nix-slopfucker.config.containers.hermes.config;
+  inherit (hermes.services.hermes-agent) settings;
+  package = lib.findFirst (p: p.pname or null == "hermes-agent") (throw "Missing Hermes CLI") hermes.environment.systemPackages;
+  stamp = builtins.fromJSON (builtins.unsafeDiscardStringContext package.installStampFile.text);
   cfg =
     (lib.nixosSystem {
       system = "x86_64-linux";
@@ -33,6 +36,10 @@
       ];
     }).config;
 in
+  assert lib.assertMsg (lib.hasPrefix "${package}/bin/hermes " hermes.systemd.services.hermes-agent.serviceConfig.ExecStart)
+  "The gateway and CLI must use the same Hermes package";
+  assert lib.assertMsg (stamp.commit == inputs.hermes-agent.rev && lib.versionAtLeast stamp.baseVersion "0.21.3")
+  "Hermex requires Hermes to report at least 0.21.3 from /api/status";
   assert lib.assertMsg (lib.elem "dashboard_auth/basic" settings.plugins.enabled)
   "The password authentication provider must be explicitly enabled";
   assert lib.assertMsg (!settings.dashboard.session_token_auth.enabled

@@ -6,7 +6,8 @@ Initial nixos configs. I don't really know what I'm doing.
 + ~/etc/nixos/~ should be empty except for a symlink to ~$HOME/nixos-config/flake.nix~
 + ~nixos-rebuild switch~ should then work without extra args due to the above symlink
 + Same as ~nixos-rebuild switch --flake $HOME/nixos-config/#~
-+ ~nix flake update~ to update the lock file
++ ~nix flake update~ to update the lock file. If ~hermes-agent~ changes, run
+  ~./scripts/update-hermes-version.sh~ and commit ~systems/nix-slopfucker/hermes-version.json~ with ~flake.lock~.
 + ~sudo nrb switch~ to rebuild with the ~priv~ overlay override applied. Pass ~-p <path>~
   to build against a local ~priv~ checkout, ~-f <dir>~ for a flake other than
   ~$HOME/nixos-config~; any other arguments go through to ~nixos-rebuild~
