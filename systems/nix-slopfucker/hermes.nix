@@ -490,6 +490,7 @@ in {
             provider = "holographic";
             user_char_limit = 2750;
           };
+          desktop.font_family = "Fira Code";
           display = {
             skin = "slate";
             compact = true;
@@ -532,7 +533,10 @@ in {
             reasoning_effort = "xhigh";
           };
           skills.external_dirs = ["${karakeepCli}/share/hermes/skills"];
-          terminal.cwd = "/var/lib/hermes/workspace";
+          terminal = {
+            cwd = "/var/lib/hermes/workspace";
+            font_family = "FiraCode Nerd Font";
+          };
         };
 
         mcpServers = {
@@ -614,8 +618,15 @@ in {
         # nmd's NTFY_AUTH_TOKENS for user hermes.
         environmentFiles = ["/var/lib/hermes-secrets/agent.env"];
 
-        # No compilers or package managers visible to the agent.
-        extraPackages = [karakeepCli];
+        # Cron scripts run without the login shell's PATH.
+        extraPackages = [
+          karakeepCli
+          pkgs.curl
+          pkgs.diffutils
+          pkgs.gawk
+          pkgs.github-cli
+          pkgs.jq
+        ];
 
         # HRR needs NumPy built for Hermes' interpreter.
         extraPythonPackages = [hermesCfg.package.python.pkgs.numpy];
