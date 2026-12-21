@@ -270,6 +270,7 @@ in {
         mkdir -p "$out/share/hermes/skills/karakeep"
         "$out/bin/karakeep" skill > "$out/share/hermes/skills/karakeep/SKILL.md"
       '';
+      karakeepMcp = pkgs.callPackage ./karakeep-mcp.nix {};
       # Only the MCP subprocess needs the CLI's mounted key in its environment.
       startKarakeepMcp = pkgs.writeShellScript "karakeep-mcp" ''
         set -eu
@@ -277,7 +278,7 @@ in {
         KARAKEEP_API_KEY=$(${lib.getExe pkgs.jq} -er '.apiKey | strings | select(length > 0)' ${karakeepConfig})
         export KARAKEEP_API_KEY
         export KARAKEEP_API_ADDR=${karakeepUrl}
-        exec ${lib.getExe pkgs.nodejs-slim} ${config.system.build.karakeep-mcp}/index.js
+        exec ${lib.getExe pkgs.nodejs-slim} ${karakeepMcp}/index.js
       '';
     in {
       imports = [
@@ -289,8 +290,6 @@ in {
         # so explicitly include some very basic imports.
         ../../modules/shell-defaults
       ];
-
-      system.build.karakeep-mcp = pkgs.callPackage ./karakeep-mcp.nix {};
 
       # The neovim config pulls in undesired dependencies.
       roles.shellDefaults.editor = "vim";
