@@ -6,7 +6,6 @@ import http.client
 import http.server
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import socket
@@ -16,6 +15,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from pathlib import Path
 
 from hermes_cli.observability.shared_metrics_consent import consent_state
 
@@ -23,6 +23,7 @@ HOST = "hermes.nmd.jhauschildt.com"
 PASSWORD = "public-test-password-not-a-production-credential"
 BASIC = "Basic " + base64.b64encode(f"admin:{PASSWORD}".encode()).decode()
 SETTINGS = json.loads(os.environ["TEST_CONFIG"])
+OTLP_HOST = SETTINGS["otlpHost"]
 assert consent_state(SETTINGS)["decided"], "Hermes still prompts for usage statistics"
 COMMAND = shlex.split(SETTINGS["command"])
 SOURCE = Path(COMMAND[COMMAND.index("-c") + 1]).read_text()
@@ -32,6 +33,8 @@ assert tunnel["DynamicUser"] and tunnel["RuntimeDirectoryMode"] == "0750"
 assert tunnel["Group"] in SETTINGS["nginxGroups"] and tunnel["Group"] != "nginx"
 assert "StreamLocalBindMask=0117" in tunnel["ExecStart"]
 assert "StreamLocalBindUnlink=yes" in tunnel["ExecStart"]
+
+
 # Inside the nmd LXC, PrivateDevices makes /dev/null unopenable; ssh and the
 # nginx error_log both open it.
 def _enabled(value: bool | str | None) -> bool:
@@ -52,7 +55,17 @@ assert ssh_settings["streamlocalbindunlink"] == "yes"
 
 
 class Backend(http.server.BaseHTTPRequestHandler):
-    """Return request headers or a minimal WebSocket handshake for regression assertions."""
+    """Echo proxied requests or return a minimal WebSocket handshake."""
+
+    def do_POST(self) -> None:
+        """Echo the upstream path and payload to distinguish proxying from a local response."""
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Upstream-Path", self.path)
+        self.send_header("X-Upstream-Content-Type", self.headers.get("Content-Type", ""))
+        self.end_headers()
+        self.wfile.write(body)
 
     def do_GET(self) -> None:
         """Handle a fixture request without serving any application or production data."""
@@ -99,7 +112,7 @@ subprocess.run(
         "-subj",
         f"/CN={HOST}",
         "-addext",
-        f"subjectAltName=DNS:{HOST}",
+        f"subjectAltName=DNS:{HOST},DNS:{OTLP_HOST}",
         "-keyout",
         str(ROOT / "dummy.key"),
         "-out",
@@ -114,14 +127,18 @@ reservations = [socket.socket(), socket.socket()]
 for reservation in reservations:
     reservation.bind(("127.0.0.1", 0))
 http_port, tls_port = [reservation.getsockname()[1] for reservation in reservations]
-blocks = [
-    match.group(0)
-    for match in re.finditer(r"(?ms)^([ \t]*)server \{\n.*?^\1\}", SOURCE)
-    if re.search(r"server_name\s+" + re.escape(HOST) + r"[ ;]", match.group(0))
-]
-assert len(blocks) == 2, f"Expected both Hermes vhosts, found {len(blocks)}"
+servers = [match.group(0) for match in re.finditer(r"(?ms)^([ \t]*)server \{\n.*?^\1\}", SOURCE)]
+webapp_blocks = [s for s in servers if re.search(rf"server_name\s+{re.escape(HOST)}[ ;]", s)]
+otlp_blocks = [s for s in servers if re.search(rf"server_name\s+{re.escape(OTLP_HOST)}[ ;]", s)]
+assert len(webapp_blocks) == 2, f"Expected both Hermes webapp vhosts, found {len(webapp_blocks)}"
+assert len(otlp_blocks) == 1 and "ssl_certificate " in otlp_blocks[0], "Expected one HTTPS-only OTLP vhost"
+gateway_acl = f"allow {SETTINGS['gatewayIP']};"
+receiver = f"http://{SETTINGS['receiver']}/v1/metrics"
+assert gateway_acl in otlp_blocks[0], "Missing gateway IP restriction"
+assert SETTINGS["receiver"].startswith("127.0.0.1:") and f"proxy_pass {receiver};" in otlp_blocks[0]
+otlp = otlp_blocks[0].replace(gateway_acl, "allow 127.0.0.1;").replace(SETTINGS["receiver"], f"127.0.0.1:{backend.server_port}")
 rewritten = []
-for block in blocks:
+for block in [*webapp_blocks, otlp]:
     tls = "ssl_certificate " in block
     block = re.sub(r"(?m)^\s*listen [^;]+;", "", block)
     block = block.replace("server {", f"server {{\nlisten 127.0.0.1:{tls_port if tls else http_port}" + (" ssl;" if tls else ";"), 1)
@@ -136,7 +153,7 @@ for block in blocks:
 log_format = re.search(r"log_format hermes_webapp[^;]+;", SOURCE)
 assert log_format, "Missing credential-safe log format"
 # Every error-log level can carry the request line, including query credentials.
-for block in blocks:
+for block in webapp_blocks:
     assert re.findall(r"error_log\s+([^;]+);", block) == ["/dev/null"], "Request errors must be discarded"
 origin_map = re.search(r"map\s+\$http_origin\s+\$hermes_webapp_origin_allowed\s*\{[^}]*\}", SOURCE)
 config = ROOT / "nginx.conf"
@@ -162,14 +179,23 @@ for reservation in reservations:
 context = ssl.create_default_context(cafile=str(ROOT / "dummy.crt"))
 
 
-def _request(path: str = "/", headers: dict[str, str] | None = None, *, tls: bool = True, source: str = "127.0.0.1") -> tuple[int, dict[str, str], bytes]:
+def _request(
+    path: str = "/",
+    headers: dict[str, str] | None = None,
+    *,
+    tls: bool = True,
+    source: str = "127.0.0.1",
+    host: str = HOST,
+    method: str = "GET",
+    body: bytes | None = None,
+) -> tuple[int, dict[str, str], bytes]:
     connection = http.client.HTTPConnection("127.0.0.1", tls_port if tls else http_port, timeout=5, source_address=(source, 0))
     # Use the deployed hostname for TLS without modifying the test host's resolver.
     if tls:
         raw = socket.create_connection(("127.0.0.1", tls_port), timeout=5, source_address=(source, 0))
-        connection.sock = context.wrap_socket(raw, server_hostname=HOST)
+        connection.sock = context.wrap_socket(raw, server_hostname=host)
     try:
-        connection.request("GET", path, headers={"Host": HOST, **(headers or {})})
+        connection.request(method, path, body=body, headers={"Host": host, **(headers or {})})
         response = connection.getresponse()
         return response.status, dict(response.getheaders()), response.read()
     finally:
@@ -189,6 +215,22 @@ with (ROOT / "process.log").open("w") as log:
                 time.sleep(0.02)
         else:
             raise AssertionError("nginx did not start")
+        metrics = "/v1/metrics"
+        point = {"timeUnixNano": str(time.time_ns()), "asInt": "1"}
+        metric = {"name": "hermes.gateway.up", "gauge": {"dataPoints": [point]}}
+        payload = json.dumps({"resourceMetrics": [{"scopeMetrics": [{"metrics": [metric]}]}]}).encode().ljust(256 * 1024, b" ")
+        status, headers, body = _request(metrics, {"Content-Type": "application/json"}, host=OTLP_HOST, method="POST", body=payload)
+        assert status == 200 and headers["X-Upstream-Path"] == metrics and body == payload, status
+        assert headers["X-Upstream-Content-Type"] == "application/json"
+        assert _request(metrics, host=OTLP_HOST, method="POST", source="127.0.0.2")[0] == 403
+        for method in ("GET", "PUT"):
+            assert _request(metrics, host=OTLP_HOST, method=method)[0] == 403, method
+        # nginx rejects an oversized Content-Length before the client finishes sending the body.
+        assert _request(metrics, {"Content-Length": str(len(payload) + 1)}, host=OTLP_HOST, method="POST")[0] == 413
+        for path in ("/v1/traces", "/v1/logs", metrics + "/"):
+            assert _request(path, host=OTLP_HOST, method="POST")[0] == 404, path
+        print("PASS: OTLP metrics forwarding, source and method restrictions, body limit and fallback")
+
         status, _, _ = _request("/api/auth/me")
         assert status == 401, f"Independent password gate missing: anonymous request returned {status}"
         assert _request(headers={"Authorization": "Basic " + base64.b64encode(b"admin:wrong").decode()})[0] == 401

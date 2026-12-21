@@ -3,6 +3,7 @@
   pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
   network = import ../common/network.nix;
   fqdn = network.hosts.nix-media-docker.fqdn;
+  otlpHost = "otlp.${fqdn}";
   settings = inputs.self.nixosConfigurations.nix-slopfucker.config.containers.hermes.config.services.hermes-agent.settings;
   cfg =
     (lib.nixosSystem {
@@ -20,6 +21,7 @@
       modules = [
         ../modules/nginx-proxy
         ../systems/nix-media-docker/hermes.nix
+        ../systems/nix-media-docker/hermes-monitoring.nix
         {
           roles.nginx-proxy.enable = true;
           environment.etc."ssh/ssh_known_hosts".text = "";
@@ -40,11 +42,16 @@ in
   "Alternative authentication providers must remain disabled";
   assert lib.assertMsg (!settings.telemetry.shared_metrics.enabled && !settings.telemetry.shared_metrics.send)
   "Shared metrics collection and sending must remain disabled";
+  assert lib.assertMsg (settings.monitoring.export.otlp.endpoint == "https://${otlpHost}/v1/metrics")
+  "Gateway metrics must use the HTTPS endpoint tested by nginx";
     pkgs.runCommand "hermes-webapp-tests" {
       nativeBuildInputs = [pkgs.python3 pkgs.nginx pkgs.openssl pkgs.apacheHttpd];
       PYTHONPATH = inputs.hermes-agent.outPath;
       TEST_CONFIG = builtins.toJSON {
         inherit (settings) telemetry;
+        inherit otlpHost;
+        gatewayIP = network.hosts.nix-slopfucker.ip;
+        receiver = cfg.services.opentelemetry-collector.settings.receivers.otlp.protocols.http.endpoint;
         command = cfg.systemd.services.nginx.serviceConfig.ExecStart;
         authFile = cfg.services.nginx.virtualHosts."hermes.${fqdn}".basicAuthFile;
         upstream = cfg.services.nginx.virtualHosts."hermes.${fqdn}".locations."/".proxyPass;
