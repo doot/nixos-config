@@ -7,6 +7,7 @@
   ...
 }: let
   cfg = config.roles.nginx-proxy;
+  defaultProxyHost = "http://127.0.0.1";
 in {
   options.roles.nginx-proxy = {
     enable = lib.mkEnableOption "nginx reverse proxy role";
@@ -58,6 +59,12 @@ in {
             type = lib.types.str;
             description = "Subdomain name for the vhost";
           };
+          onlySSL = lib.mkEnableOption "HTTPS without an HTTP redirect server";
+          proxyRoot = lib.mkOption {
+            type = lib.types.bool;
+            default = true;
+            description = "Proxy / to the upstream. Disable to return 404 outside extraLocations.";
+          };
           port = lib.mkOption {
             type = lib.types.nullOr (lib.types.either lib.types.int lib.types.str);
             default = null;
@@ -70,7 +77,7 @@ in {
           };
           proxyPassHost = lib.mkOption {
             type = lib.types.str;
-            default = "http://127.0.0.1";
+            default = defaultProxyHost;
             description = "Host to proxy to";
           };
           extraConfig = lib.mkOption {
@@ -94,7 +101,7 @@ in {
               (options.services.nginx.virtualHosts.type.getSubOptions []).locations.type
               (locations: !(locations ? "/"));
             default = {};
-            description = "Additional nginx locations; / is reserved for the generated proxy";
+            description = "Additional nginx locations; / is reserved for the generated proxy or fallback";
           };
           default = lib.mkOption {
             type = lib.types.bool;
@@ -111,8 +118,21 @@ in {
     (lib.mkIf cfg.enable {
       assertions =
         map (proxy: {
-          assertion = (proxy.port != null) != (proxy.unixSocket != null);
-          message = "nginx proxy ${proxy.name} must set exactly one of port or unixSocket";
+          assertion =
+            if proxy.proxyRoot
+            then (proxy.port != null) != (proxy.unixSocket != null)
+            else
+              proxy.extraLocations
+              != {}
+              && proxy.port == null
+              && proxy.unixSocket == null
+              && proxy.proxyPassHost == defaultProxyHost
+              && proxy.extraConfig == ""
+              && !proxy.replaceForwardedHeaders;
+          message =
+            if proxy.proxyRoot
+            then "nginx proxy ${proxy.name} must set exactly one of port or unixSocket"
+            else "nginx proxy ${proxy.name} requires extraLocations and no root proxy settings when proxyRoot is disabled";
         })
         cfg.proxies;
       networking.firewall.allowedTCPPorts = [80 443];
@@ -126,9 +146,9 @@ in {
           builtins.map (proxy: {
             name = "${proxy.name}.${fqdn}";
             value = {
-              inherit (proxy) default;
+              inherit (proxy) default onlySSL;
               useACMEHost = fqdn;
-              forceSSL = true;
+              forceSSL = !proxy.onlySSL;
               extraConfig = lib.optionalString (proxy.allowAddresses != []) (
                 lib.concatMapStringsSep "\n" (address: "allow ${address};") proxy.allowAddresses
                 + "\ndeny all;"
@@ -136,24 +156,27 @@ in {
               locations =
                 proxy.extraLocations
                 // {
-                  "/" = {
-                    proxyPass =
-                      if proxy.unixSocket != null
-                      then "http://unix:${proxy.unixSocket}:"
-                      else "${proxy.proxyPassHost}:${toString proxy.port}";
-                    proxyWebsockets = true;
-                    recommendedProxySettings = !proxy.replaceForwardedHeaders && config.services.nginx.recommendedProxySettings;
-                    extraConfig =
-                      lib.optionalString proxy.replaceForwardedHeaders ''
-                        proxy_set_header Host $host;
-                        proxy_set_header X-Real-IP $remote_addr;
-                        proxy_set_header X-Forwarded-For $remote_addr;
-                        proxy_set_header X-Forwarded-Proto $scheme;
-                        proxy_set_header X-Forwarded-Host $host;
-                        proxy_set_header X-Forwarded-Server $hostname;
-                      ''
-                      + proxy.extraConfig;
-                  };
+                  "/" =
+                    if !proxy.proxyRoot
+                    then {return = "404";}
+                    else {
+                      proxyPass =
+                        if proxy.unixSocket != null
+                        then "http://unix:${proxy.unixSocket}:"
+                        else "${proxy.proxyPassHost}:${toString proxy.port}";
+                      proxyWebsockets = true;
+                      recommendedProxySettings = !proxy.replaceForwardedHeaders && config.services.nginx.recommendedProxySettings;
+                      extraConfig =
+                        lib.optionalString proxy.replaceForwardedHeaders ''
+                          proxy_set_header Host $host;
+                          proxy_set_header X-Real-IP $remote_addr;
+                          proxy_set_header X-Forwarded-For $remote_addr;
+                          proxy_set_header X-Forwarded-Proto $scheme;
+                          proxy_set_header X-Forwarded-Host $host;
+                          proxy_set_header X-Forwarded-Server $hostname;
+                        ''
+                        + proxy.extraConfig;
+                    };
                 };
             };
           })

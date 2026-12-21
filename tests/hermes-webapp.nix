@@ -21,9 +21,8 @@
       modules = [
         ../modules/nginx-proxy
         ../systems/nix-media-docker/hermes.nix
-        ../systems/nix-media-docker/hermes-monitoring.nix
+        ../common/monitoring
         {
-          roles.nginx-proxy.enable = true;
           environment.etc."ssh/ssh_known_hosts".text = "";
           security.acme = {
             acceptTerms = true;

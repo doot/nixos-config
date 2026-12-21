@@ -80,9 +80,6 @@ in {
     '';
     virtualHosts = {
       ${hostname} = {
-        # The automatic redirect server cannot inherit this vhost's log policy.
-        forceSSL = lib.mkForce false;
-        onlySSL = true;
         basicAuthFile = "/run/secrets/hermes-webapp-nginx";
         extraConfig =
           logConfig
@@ -101,6 +98,8 @@ in {
   roles.nginx-proxy.proxies = [
     {
       name = "hermes";
+      # The automatic redirect server cannot inherit this vhost's log policy.
+      onlySSL = true;
       unixSocket = socket;
       allowAddresses = network.localClientCidrs;
       replaceForwardedHeaders = true;
