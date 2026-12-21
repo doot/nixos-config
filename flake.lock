@@ -267,11 +267,11 @@
         "uv2nix": "uv2nix"
       },
       "locked": {
-        "lastModified": 1797823475,
-        "narHash": "sha256-2P3/aAPGq5f0OvOnHPjt9eqhDx4FlqHgoF0tz7ey68k=",
+        "lastModified": 1797860774,
+        "narHash": "sha256-FJw+oe320rrcjHNlS2xXynRVMEKzC8yuvUkeijpW8J4=",
         "owner": "NousResearch",
         "repo": "hermes-agent",
-        "rev": "c3af30393f9998ebff6868e57143c0f6b5d9d4c0",
+        "rev": "a80ea6e72b5f34aac6d9f9bf8423722dfe5d7909",
         "type": "github"
       },
       "original": {
@@ -283,11 +283,11 @@
     "hermes-holographic": {
       "flake": false,
       "locked": {
-        "lastModified": 1797584205,
-        "narHash": "sha256-eDZcZKGiNyN/8MnQ6TjwQYP3E1U0XsXR0650dG/8COs=",
+        "lastModified": 1797855069,
+        "narHash": "sha256-aeiYWKtA/WIIs6ZOxiq/xwktgRi/hy1gICKO5hvlTWI=",
         "owner": "itpartypattaya",
         "repo": "hermes-plugin-holographic",
-        "rev": "5afe9278670d5d5419cafdd8cc2a241500e56767",
+        "rev": "17ea88f7c7309d7918459776d3a366c88a51a9a3",
         "type": "github"
       },
       "original": {
@@ -525,11 +525,11 @@
     },
     "nixpkgs-unstable-small": {
       "locked": {
-        "lastModified": 1797809579,
-        "narHash": "sha256-6XbzZtaIttehxb+1zzf4CNo9nAaMndFC1/Awkd2pQSc=",
-        "rev": "34bccf30bea446ce0b30e532cb852c163cb7d50c",
+        "lastModified": 1797842711,
+        "narHash": "sha256-e9QfsTMk8VX5SSHrbWF0R1bLp8v+M5KRfyAlbUY+f+E=",
+        "rev": "60de194ac424df6c3e05d66179667dc3e57ce838",
         "type": "tarball",
-        "url": "https://releases.nixos.org/nixos/unstable-small/nixos-27.05pre1146714.34bccf30bea4/nixexprs.tar.zst"
+        "url": "https://releases.nixos.org/nixos/unstable-small/nixos-27.05pre1146866.60de194ac424/nixexprs.tar.zst"
       },
       "original": {
         "type": "tarball",
@@ -554,11 +554,11 @@
     },
     "nixpkgs_3": {
       "locked": {
-        "lastModified": 1797719385,
-        "narHash": "sha256-OOOkS9mSubA41I+7frMerCJFGCvuxqoJ3x1J+IakMqg=",
-        "rev": "278fc0985ac9e8660f513971a9192699f0b63dd1",
+        "lastModified": 1797808816,
+        "narHash": "sha256-KIei5/P2qnEPGGAy4bjNXmIv9kI39Ew7CAYHNIibMdo=",
+        "rev": "1fbe61b5b2777efca71359c92e61e1a638760997",
         "type": "tarball",
-        "url": "https://releases.nixos.org/nixos/26.11/nixos-26.11.3145.278fc0985ac9/nixexprs.tar.zst"
+        "url": "https://releases.nixos.org/nixos/26.11/nixos-26.11.3221.1fbe61b5b277/nixexprs.tar.zst"
       },
       "original": {
         "type": "tarball",
@@ -573,11 +573,11 @@
       },
       "locked": {
         "dir": "priv",
-        "lastModified": 1797824794,
-        "narHash": "sha256-6pcbe+yaW053/DrJkKuKQvGGU+CuK+W8UUWW1pX/hEs=",
+        "lastModified": 1797841789,
+        "narHash": "sha256-w6x/VyUEImAUs9BT8AmqC8kikuVK3MgFIVLSW7W25XU=",
         "owner": "doot",
         "repo": "nixos-config",
-        "rev": "930b3eba43907fa0a3460e8a343aaa0f561e1866",
+        "rev": "f0c81b752dde51d1e1fbbea818b6a234f9e62ff5",
         "type": "github"
       },
       "original": {
@@ -629,11 +629,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1791170410,
-        "narHash": "sha256-pyru9MpuXRiyq0Bd4q0nHpL4T6HCuZT4B+alcgAYE4A=",
+        "lastModified": 1794012432,
+        "narHash": "sha256-zBKFTg7tEGApNt+CEKI5+WNNomD5MZqYNBr+r6/Bmdg=",
         "owner": "pyproject-nix",
         "repo": "build-system-pkgs",
-        "rev": "953d35d03a51dbecaf3feb3fb679eb63e90ebeb4",
+        "rev": "bdbc5f8dd2ad6136bb2ccecb14f6ec343965b194",
         "type": "github"
       },
       "original": {
@@ -670,11 +670,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1791657700,
-        "narHash": "sha256-vcCAvhtA7hG+/gOge29hYHy7I/dLkIsr5nLx4sFEQic=",
+        "lastModified": 1793820880,
+        "narHash": "sha256-NUMabnvaL/0Ah9WM9pBMXEp+dQjMSYjezZ/fNjXouLQ=",
         "owner": "pyproject-nix",
         "repo": "pyproject.nix",
-        "rev": "ddc400a6883b042646d0940e65971bb7f7e96107",
+        "rev": "d43f0e74444c1f266c640fc49ce6ce6fb69d33c3",
         "type": "github"
       },
       "original": {
@@ -801,11 +801,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1791815626,
-        "narHash": "sha256-39EtILDexiwJqShYD/yu1B73OvF6DigAqF040egC07g=",
+        "lastModified": 1793272761,
+        "narHash": "sha256-3CE1CEwprYlHRlRVkXDkhqec0jjF9Cti7tdk8vVDsCM=",
         "owner": "pyproject-nix",
         "repo": "uv2nix",
-        "rev": "37462fae7b37be45d78f754d1c39e8813ede0f80",
+        "rev": "c361746c7d630d98b972378290547c8d35542a7a",
         "type": "github"
       },
       "original": {
