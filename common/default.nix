@@ -149,20 +149,18 @@ in {
       htop
       jq
       ncdu
-      inputs.neovim-nightly-overlay.packages.${pkgs.stdenv.hostPlatform.system}.default
       # Nix helpers
       nix-inspect # TUI to browse nix config
       nix-tree # TUI to browse nix dependency graph/sizes
       unstable.nix-sweep # CLI to analyse nix store usage
       unstable.nix-forecast # CLI to see what is missing from the binary cache (e.g. nix-forecast -b "https://cache.nixos.org" -b "https://cachix.cachix.org" -b "https://devenv.cachix.org" -b "https://nix-community.cachix.org" -b "https://wezterm.cachix.org" -b "https://hermes-agent.cachix.org" -c ".#nixosConfigurations.nix-media-docker" --show-missing)
-      unstable.hydra-check # CLI to check hydra build status (e.g. hydra-check --channel nixos/release-26.05-small)
+      unstable.hydra-check # CLI to check hydra build status (e.g. hydra-check --channel nixos/release-26.11-small)
       nvd
       ripgrep
       tmux
       unstable.vim
-      # TODO: Temporarily disable until upstream is fixed
-      # inputs.wezterm.packages.${pkgs.stdenv.hostPlatform.system}.default.headless
-      # inputs.wezterm.packages.${pkgs.stdenv.hostPlatform.system}.default.terminfo
+      inputs.wezterm.packages.${pkgs.stdenv.hostPlatform.system}.default.headless
+      inputs.wezterm.packages.${pkgs.stdenv.hostPlatform.system}.default.terminfo
       wget
       yq
       unstable.git-who # `git who` command to show blame for file trees
@@ -286,18 +284,11 @@ in {
   };
 
   services = {
-    angrr =
-      {
-        # Automatically remove old GC roots that haven't been touched in the last 14 days
-        enable = true;
-
-        # TODO: Remove conditional after 26.11 is released and we can drop support for 26.05 specific option.
-        settings =
-          if (lib.trivial.release == "26.05")
-          then {period = "14d";}
-          else {};
-      }
-      // (lib.optionalAttrs (lib.trivial.release != "26.05") {period = "14d";});
+    angrr = {
+      # Automatically remove old GC roots that haven't been touched in the last 14 days
+      enable = true;
+      period = "14d";
+    };
 
     openssh = {
       enable = true;
@@ -498,5 +489,8 @@ in {
   };
 
   # Enable default roles
-  roles.alloy.enable = true;
+  roles = {
+    alloy.enable = true;
+    neovim.enable = true;
+  };
 }

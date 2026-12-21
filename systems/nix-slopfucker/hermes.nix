@@ -110,7 +110,7 @@
   '';
 in {
   # Neovim role pulls in npm, which we do not want anywhere on this host.
-  roles.neovim.enable = lib.mkForce false;
+  roles.neovim.extraTools = lib.mkForce false;
 
   # Host-side hermes user/group: owns the bind-mounted state on disk and lets
   # regular users in the hermes group share the workspace.
@@ -253,20 +253,19 @@ in {
       ...
     }: let
       hermesCfg = config.services.hermes-agent;
-      hermesPlugins = pkgs.applyPatches {
-        name = "hermes-bundled-plugins";
-        src = "${inputs.hermes-agent}/plugins";
-        patches = [./security-guidance.patch];
-      };
-      # FastMCP 3 requires MCP SDK 1; keep the override local to this server.
-      mcpNixos = pkgs.mcp-nixos.override {
-        python3Packages =
-          (pkgs.python3.override {
-            packageOverrides = _: prev: {
-              mcp = prev.mcp_1;
-            };
-          }).pkgs;
-      };
+      copilotSrc = "${inputs.hermes-labs-plugins}/github-copilot";
+      copilotEtc = "hermes/plugins/github-copilot";
+      # The CLI is self-contained; Hermes does not need Karakeep's web server and workers.
+      karakeepCli = pkgs.runCommand "karakeep-cli-${pkgs.karakeep.version}" {nativeBuildInputs = [pkgs.makeWrapper];} ''
+        install -Dm444 ${pkgs.karakeep}/lib/karakeep/apps/cli/dist/index.mjs "$out/lib/karakeep.mjs"
+        makeWrapper ${lib.getExe pkgs.nodejs-slim} "$out/bin/karakeep" \
+          --set XDG_CONFIG_HOME /var/lib/hermes-secrets \
+          --unset KARAKEEP_API_KEY \
+          --set KARAKEEP_SERVER_ADDR https://karakeep.${nmdFqdn} \
+          --add-flags "$out/lib/karakeep.mjs"
+        mkdir -p "$out/share/hermes/skills/karakeep"
+        "$out/bin/karakeep" skill > "$out/share/hermes/skills/karakeep/SKILL.md"
+      '';
     in {
       imports = [
         inputs.hermes-agent.nixosModules.default
@@ -330,7 +329,7 @@ in {
         btop
         dig
         iperf3
-        mcpNixos
+        mcp-nixos
         shellcheck
         lua-language-server
         basedpyright
@@ -403,16 +402,8 @@ in {
       # ── THE Hermes config — single source of truth, defined once, here ────
       services.hermes-agent = {
         enable = true;
-        package = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.minimal.overrideAttrs (old: {
-          postInstall =
-            (old.postInstall or "")
-            + ''
-              test -L "$out/share/hermes-agent/plugins"
-              ln -sfn ${hermesPlugins} "$out/share/hermes-agent/plugins"
-            '';
-          passthru = (old.passthru or {}) // {bundledPlugins = hermesPlugins;};
-        });
-        extraDependencyGroups = ["matrix"];
+        package = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.minimal;
+        extraDependencyGroups = ["matrix" "matrix-e2ee"];
 
         # CLI on the container PATH + HERMES_HOME exported, so the machinectl
         # TUI wrapper and the gateway share one state dir.
@@ -431,17 +422,25 @@ in {
         settings = {
           # Hand-bumped: managed installs refuse the config writes that would
           # otherwise advance this on update.
-          _config_version = 52;
+          _config_version = 57;
 
           model = {
             provider = "copilot";
-            default = "gpt-6-astra";
+            default = "gpt-6.3-astra";
           };
           context = {
             engine = "lcm";
           };
           lcm.context_threshold = 0.70;
           toolsets = ["kanban"];
+          # mcpServers lacks options for trust, resources and prompts.
+          mcp_servers.grafana = {
+            trust = "untrusted";
+            tools = {
+              resources = false;
+              prompts = false;
+            };
+          };
           plugins = {
             enabled = [
               "github-copilot"
@@ -482,6 +481,8 @@ in {
           telemetry.shared_metrics = {
             enabled = false;
             send = false;
+            # Hermes asks again unless the opt-out matches the current offer version.
+            offer_version = 2;
           };
           webapp = {
             enabled = true;
@@ -497,15 +498,17 @@ in {
             session_token_auth.enabled = false;
           };
           agent = {
+            clarify_timeout = 0;
             environment_hint = "You are running inside a locked-down NixOS container: no nix daemon, no package managers, and network access restricted to the internet only (no local network).";
             reasoning_effort = "xhigh";
           };
+          skills.external_dirs = ["${karakeepCli}/share/hermes/skills"];
           terminal.cwd = "/var/lib/hermes/workspace";
         };
 
         mcpServers = {
           grafana = {
-            command = "${pkgs.mcp-grafana}/bin/mcp-grafana";
+            command = lib.getExe pkgs.mcp-grafana;
             args = [
               "--transport=stdio"
               "--enabled-tools=search,datasource,dashboard,prometheus,loki,alerting"
@@ -513,13 +516,21 @@ in {
               "--usage-stats=disabled"
             ];
             env = {
-              GRAFANA_URL = "\${GRAFANA_URL}";
+              inherit (hermesCfg.environment) GRAFANA_URL;
               GRAFANA_SERVICE_ACCOUNT_TOKEN = "\${GRAFANA_TOKEN}";
             };
+            tools.include = [
+              "search_dashboards"
+              "get_dashboard_summary"
+              "list_datasources"
+              "query_prometheus"
+              "query_loki_logs"
+              "alerting_rules_read"
+            ];
             sampling.enabled = false;
           };
           nixos = {
-            command = "${mcpNixos}/bin/mcp-nixos";
+            command = "${pkgs.mcp-nixos}/bin/mcp-nixos";
             args = ["--"];
           };
           # TODO: Re-enable after memory issues are sorted out. Each spawned process consumes 4-8 GB of memory, even before it does anything...
@@ -536,9 +547,6 @@ in {
 
         # Non-secret env for the agent.
         environment = {
-          SECURITY_GUIDANCE_BLOCK = "1";
-          SECURITY_GUIDANCE_DISABLE = "0";
-
           # Points the obsidian skill at the vault clone (homelab/hermes-vault)
           # so it resolves without a hardcoded path.
           OBSIDIAN_VAULT_PATH = "/var/lib/hermes/workspace/hermes-vault";
@@ -573,21 +581,30 @@ in {
         environmentFiles = ["/var/lib/hermes-secrets/agent.env"];
 
         # No compilers or package managers visible to the agent.
-        extraPackages = [];
+        extraPackages = [karakeepCli];
 
         # HRR needs NumPy built for Hermes' interpreter.
         extraPythonPackages = [hermesCfg.package.python.pkgs.numpy];
 
         extraPlugins = [
-          (pkgs.runCommand "hermes-lcm" {} ''
-            ln -s ${inputs.hermes-lcm} "$out"
-          '')
+          (pkgs.fetchFromGitHub {
+            owner = "stephenschoettler";
+            repo = "hermes-lcm";
+            rev = "v0.20.0";
+            hash = "sha256-yJ1Nn+su7YbKd+cgVOizXChzLbKHqTprSprF1p9/HYk=";
+          })
         ];
       };
 
+      # Hermes copies directory modes into its snapshots; link the files, not their directories.
+      environment.etc = lib.genAttrs' (lib.filesystem.listFilesRecursive copilotSrc) (source: let
+        relative = builtins.unsafeDiscardStringContext (lib.removePrefix "${copilotSrc}/" source);
+      in
+        lib.nameValuePair "${copilotEtc}/${relative}" {inherit source;});
+
       # Memory loading and migration checks require canonical plugin names.
       systemd.tmpfiles.rules = [
-        "L+ ${hermesCfg.stateDir}/.hermes/plugins/github-copilot - ${hermesCfg.user} ${hermesCfg.group} - ${inputs.hermes-labs-plugins}/github-copilot"
+        "L+ ${hermesCfg.stateDir}/.hermes/plugins/github-copilot - ${hermesCfg.user} ${hermesCfg.group} - /etc/${copilotEtc}"
         "L+ ${hermesCfg.stateDir}/.hermes/plugins/holographic - ${hermesCfg.user} ${hermesCfg.group} - ${inputs.hermes-holographic}"
       ];
 

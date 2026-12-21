@@ -43,9 +43,12 @@ in {
   # Disable stub and override default nameservers, pihole use port 53 instead
   networking = {
     nameservers = [network.ips.nix-media-docker network.ips.shitholder]; # override due to disabled stub listener
-    firewall.allowedTCPPorts = [
-      32400 # Plex
-    ];
+    firewall = {
+      checkReversePath = "strict";
+      allowedTCPPorts = [
+        32400 # Plex
+      ];
+    };
   };
   services.resolved.settings.Resolve.DNSStubListener = "no";
 
@@ -158,12 +161,22 @@ in {
   hardware.graphics = {
     enable = true;
     enable32Bit = true;
-    extraPackages = with pkgs; [intel-media-driver]; # TODO: Might be needed for hardware acceleration in jellyfin, but not sure. Potentially remove, if not needed.
+    extraPackages = with pkgs; [intel-media-driver];
   };
 
   services = {
+    nginx.workerProcesses = 4;
+
     ntfy-sh = {
       enable = true;
+      # A newer fallback could migrate the database past the stable backport.
+      package = let
+        patchedVersion = "2.38.3";
+        fallback = pkgs.unstable-small.ntfy-sh;
+      in
+        lib.mkIf (lib.versionOlder pkgs.ntfy-sh.version patchedVersion) (
+          assert lib.assertMsg (fallback.version == patchedVersion) "ntfy: expected fallback ${patchedVersion}, got ${fallback.version}; review database compatibility"; fallback
+        );
       # Secret env file providing NTFY_AUTH_USERS + NTFY_AUTH_TOKENS. Generate
       # with `ntfy user hash` (bcrypt) and `ntfy token generate`:
       #   NTFY_AUTH_USERS='hermes...user'
@@ -217,8 +230,6 @@ in {
       };
     };
 
-    meilisearch.package = pkgs.meilisearch;
-
     readeck = {
       package = pkgs.unstable.readeck;
       enable = false; # TODO: Temporarily disable as I am not actively using it
@@ -251,9 +262,10 @@ in {
       # metadata dir is manually configured to "/plex/jellyfin/metadata", but cannot be configured in the service.
       hardwareAcceleration = {
         enable = true;
-        type = "nvenc";
-        device = "/dev/dri/by-path/pci-0000:01:00.0-render";
+        type = "vaapi";
+        device = "/dev/dri/renderD128";
       };
+      transcoding.enableHardwareEncoding = true;
     };
 
     seerr = {
@@ -270,6 +282,7 @@ in {
     borg = {
       enable = true;
       jobName = "borg-nmd";
+      verifyAt = "Sat *-*-01..07 08:00";
       repo = "ssh://proxmox-borg@192.168.1.60:2222/volume1/proxmox-nfs/borg-nmd";
       # freshrss/grafana/etc. sqlite DBs are copied live, so borg warns "file
       # changed while we backed it up" (exit 1) and every run is marked failed
@@ -303,7 +316,6 @@ in {
 
     nginx-proxy = {
       enable = true;
-      workerProcesses = 4;
       workerConnections = 10000;
       openFileLimit = {
         soft = 65536;
@@ -347,6 +359,9 @@ in {
         {
           name = "ms";
           port = 9078;
+          extraConfig = ''
+            proxy_buffering off;
+          '';
         }
         {
           name = "cadvisor";

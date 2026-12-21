@@ -6,6 +6,7 @@
 }: {
   imports = [
     ./hardware-configuration.nix # Include the results of the hardware scan.
+    ./ollama.nix
   ];
 
   environment.systemPackages = with pkgs; [
@@ -124,7 +125,7 @@
       enable = true;
     };
 
-    dms-shell = {
+    dux-shell = {
       enable = true;
       package = pkgs.unstable-small.dux-shell;
       systemd.enable = true;
@@ -170,6 +171,7 @@
     borg = {
       enable = true;
       jobName = "borg-nsf";
+      verifyAt = "Sun *-*-01..07 08:00";
       repo = "ssh://proxmox-borg@192.168.1.60:2222/volume1/proxmox-nfs/borg-nsf";
       paths = [
         "/var/lib/forgejo" # git repos, LFS, and the forgejo sqlite DB
