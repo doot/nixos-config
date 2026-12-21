@@ -606,8 +606,15 @@ in {
         # nmd's NTFY_AUTH_TOKENS for user hermes.
         environmentFiles = ["/var/lib/hermes-secrets/agent.env"];
 
-        # No compilers or package managers visible to the agent.
-        extraPackages = [karakeepCli];
+        # Cron scripts run without the login shell's PATH.
+        extraPackages = [
+          karakeepCli
+          pkgs.curl
+          pkgs.diffutils
+          pkgs.gawk
+          pkgs.github-cli
+          pkgs.jq
+        ];
 
         # HRR needs NumPy built for Hermes' interpreter.
         extraPythonPackages = [hermesCfg.package.python.pkgs.numpy];
