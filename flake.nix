@@ -144,6 +144,7 @@
       hermes-webapp = import ./tests/hermes-webapp.nix {inherit inputs;};
       hermes-state-init = import ./tests/hermes-state-init.nix {inherit inputs;};
       hermes-firewall = (import ./tests/hermes-firewall.nix {inherit inputs;}).check;
+      inherit (self.nixosConfigurations.${host_slop}.config.containers.hermes.config.system.build) karakeep-mcp;
     };
 
     nixosConfigurations = {
