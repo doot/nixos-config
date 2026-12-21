@@ -446,10 +446,20 @@ in {
             engine = "lcm";
           };
           lcm.context_threshold = 0.70;
+          toolsets = ["kanban"];
+          # mcpServers lacks options for trust, resources and prompts.
+          mcp_servers.grafana = {
+            trust = "untrusted";
+            tools = {
+              resources = false;
+              prompts = false;
+            };
+          };
           plugins = {
             enabled = [
               "github-copilot"
               "hermes-lcm"
+              "security-guidance"
               "dashboard_auth/basic"
             ];
             disabled = [
@@ -517,6 +527,28 @@ in {
           karakeep = lib.mkIf hasKarakeepConfig {
             command = toString startKarakeepMcp;
             tools.include = ["search-bookmarks" "get-bookmark" "get-bookmark-content"];
+            sampling.enabled = false;
+          };
+          grafana = {
+            command = lib.getExe pkgs.mcp-grafana;
+            args = [
+              "--transport=stdio"
+              "--enabled-tools=search,datasource,dashboard,prometheus,loki,alerting"
+              "--disable-write"
+              "--usage-stats=disabled"
+            ];
+            env = {
+              inherit (hermesCfg.environment) GRAFANA_URL;
+              GRAFANA_SERVICE_ACCOUNT_TOKEN = "\${GRAFANA_TOKEN}";
+            };
+            tools.include = [
+              "search_dashboards"
+              "get_dashboard_summary"
+              "list_datasources"
+              "query_prometheus"
+              "query_loki_logs"
+              "alerting_rules_read"
+            ];
             sampling.enabled = false;
           };
           nixos = {
