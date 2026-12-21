@@ -59,12 +59,14 @@ class SkillSnapshots(unittest.TestCase):
     def test_default_acl_on_either_parent(self) -> None:
         """Different inheritance rules require the standard copier."""
         listxattr = self._inherit_setgid()
-        target = self.scratch / "skill"
-        for parent in (self.skill.parent, self.scratch):
-            with self.subTest(parent=parent), patch.object(shutil, "copytree") as copy:
-                listxattr.side_effect = lambda path, acl=parent, **kw: ["system.posix_acl_default"] if path == acl else []
-                batch._copy_skill_tree(self.skill, target)
-                copy.assert_called_once_with(self.skill, target, symlinks=True)
+        snap = self.scratch / "skill"
+        snap.mkdir()
+        for restoring, src, dst in ((False, self.skill, self.scratch / "copy"), (True, snap, self.skill.parent / "restored")):
+            for parent in (src.parent, dst.parent):
+                with self.subTest(restoring=restoring, parent=parent), patch.object(shutil, "copytree") as copy:
+                    listxattr.side_effect = lambda path, acl=parent, **kw: ["system.posix_acl_default"] if path == acl else []
+                    batch._copy_skill_tree(src, dst, restoring=restoring)
+                    copy.assert_called_once_with(src, dst, symlinks=True)
 
     def test_read_only_partial_restore(self) -> None:
         """A failed restore must put the edited skill back and preserve the snapshot."""
