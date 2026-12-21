@@ -10,11 +10,6 @@
 in {
   options.roles.nginx-proxy = {
     enable = lib.mkEnableOption "nginx reverse proxy role";
-    workerProcesses = lib.mkOption {
-      type = lib.types.nullOr lib.types.ints.positive;
-      default = null;
-      description = "Worker process count; null leaves nginx unchanged";
-    };
     workerConnections = lib.mkOption {
       type = lib.types.nullOr lib.types.ints.positive;
       default = null;
@@ -64,8 +59,14 @@ in {
             description = "Subdomain name for the vhost";
           };
           port = lib.mkOption {
-            type = lib.types.either lib.types.int lib.types.str;
+            type = lib.types.nullOr (lib.types.either lib.types.int lib.types.str);
+            default = null;
             description = "Port to proxy to (int or string)";
+          };
+          unixSocket = lib.mkOption {
+            type = lib.types.nullOr lib.types.path;
+            default = null;
+            description = "Unix socket upstream, mutually exclusive with port";
           };
           proxyPassHost = lib.mkOption {
             type = lib.types.str;
@@ -76,6 +77,16 @@ in {
             type = lib.types.str;
             default = "";
             description = "Extra nginx config for the location block";
+          };
+          replaceForwardedHeaders = lib.mkOption {
+            type = lib.types.bool;
+            default = false;
+            description = "Replace client forwarding headers when nginx is the sole ingress proxy";
+          };
+          allowAddresses = lib.mkOption {
+            type = lib.types.listOf (lib.types.strMatching "[0-9a-fA-F.:/]+");
+            default = [];
+            description = "Allowed client IPs or CIDRs; empty permits all clients";
           };
           extraLocations = lib.mkOption {
             type =
@@ -98,13 +109,16 @@ in {
   };
   config = lib.mkMerge [
     (lib.mkIf cfg.enable {
+      assertions =
+        map (proxy: {
+          assertion = (proxy.port != null) != (proxy.unixSocket != null);
+          message = "nginx proxy ${proxy.name} must set exactly one of port or unixSocket";
+        })
+        cfg.proxies;
       networking.firewall.allowedTCPPorts = [80 443];
       services.nginx = {
         enable = true;
         statusPage = true;
-        prependConfig = lib.mkIf (cfg.workerProcesses != null) ''
-          worker_processes ${toString cfg.workerProcesses};
-        '';
         eventsConfig = lib.mkIf (cfg.workerConnections != null) ''
           worker_connections ${toString cfg.workerConnections};
         '';
@@ -115,13 +129,30 @@ in {
               inherit (proxy) default;
               useACMEHost = fqdn;
               forceSSL = true;
+              extraConfig = lib.optionalString (proxy.allowAddresses != []) (
+                lib.concatMapStringsSep "\n" (address: "allow ${address};") proxy.allowAddresses
+                + "\ndeny all;"
+              );
               locations =
                 proxy.extraLocations
                 // {
                   "/" = {
-                    proxyPass = "${proxy.proxyPassHost}:${toString proxy.port}";
+                    proxyPass =
+                      if proxy.unixSocket != null
+                      then "http://unix:${proxy.unixSocket}:"
+                      else "${proxy.proxyPassHost}:${toString proxy.port}";
                     proxyWebsockets = true;
-                    inherit (proxy) extraConfig;
+                    recommendedProxySettings = !proxy.replaceForwardedHeaders && config.services.nginx.recommendedProxySettings;
+                    extraConfig =
+                      lib.optionalString proxy.replaceForwardedHeaders ''
+                        proxy_set_header Host $host;
+                        proxy_set_header X-Real-IP $remote_addr;
+                        proxy_set_header X-Forwarded-For $remote_addr;
+                        proxy_set_header X-Forwarded-Proto $scheme;
+                        proxy_set_header X-Forwarded-Host $host;
+                        proxy_set_header X-Forwarded-Server $hostname;
+                      ''
+                      + proxy.extraConfig;
                   };
                 };
             };
@@ -151,7 +182,6 @@ in {
         certs.${fqdn} = {
           domain = "*.${fqdn}";
           inherit (cfg.acme) dnsProvider environmentFile;
-          dnsPropagationCheck = true;
         };
       };
       users.users.nginx.extraGroups = ["acme"];

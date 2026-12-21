@@ -6,6 +6,8 @@ let
 in rec {
   inherit domain;
 
+  localClientCidrs = ["127.0.0.1/32" "::1/128" "192.168.1.0/24"];
+
   hosts = {
     nix-media-docker = {
       shortname = "nmd";
@@ -16,6 +18,11 @@ in rec {
       shortname = "nsf";
       ip = "192.168.1.110";
       fqdn = "nsf.${domain}";
+    };
+    nix-slopfucker = {
+      shortname = "slop";
+      ip = "192.168.1.90";
+      fqdn = "slop.${domain}";
     };
     synology = {
       shortname = "sh2"; # formerly referred to as "shitholder"

@@ -6,6 +6,7 @@
 }: {
   imports = [
     ./hardware-configuration.nix # Include the results of the hardware scan.
+    ./ollama.nix
   ];
 
   environment.systemPackages = with pkgs; [
@@ -17,7 +18,7 @@
     waypaper
     wl-clipboard
     wofi
-    immich-cli
+    unstable-small.immich-cli
 
     # are these necessary?
     meson
@@ -54,6 +55,7 @@
       network = import ../../common/network.nix;
     in {
       enable = true;
+      package = pkgs.unstable-small.immich;
       host = network.ips.nix-shitfucker;
       openFirewall = true;
       mediaLocation = "/mnt/pictures-nfs/immich/";
@@ -90,11 +92,11 @@
       enable = true;
       hostName = "nc.nmd.jhauschildt.com";
       # database.createLocally = true;
-      package = pkgs.nextcloud34;
+      package = pkgs.unstable-small.nextcloud35;
+      phpPackage = pkgs.unstable-small.pkgs.php84;
       config = {
         # dbtype = "pgsql";
         dbtype = "sqlite";
-        adminpassFile = "/home/doot/secret_test/nextcloud/admin-pass";
       };
     };
   };
@@ -123,8 +125,9 @@
       enable = true;
     };
 
-    dms-shell = {
+    dux-shell = {
       enable = true;
+      package = pkgs.unstable-small.dux-shell;
       systemd.enable = true;
     };
   };
@@ -168,6 +171,7 @@
     borg = {
       enable = true;
       jobName = "borg-nsf";
+      verifyAt = "Sun *-*-01..07 08:00";
       repo = "ssh://proxmox-borg@192.168.1.60:2222/volume1/proxmox-nfs/borg-nsf";
       paths = [
         "/var/lib/forgejo" # git repos, LFS, and the forgejo sqlite DB

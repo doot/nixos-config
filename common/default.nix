@@ -136,7 +136,7 @@
 in {
   environment = {
     systemPackages = with pkgs; [
-      alejandra
+      unstable-small.alejandra
       bat
       cmake
       delta
@@ -144,22 +144,21 @@ in {
       eza
       fd
       file
-      unstable.fzf
+      unstable-small.fzf
       gnumake
       htop
       jq
       ncdu
-      inputs.neovim-nightly-overlay.packages.${pkgs.stdenv.hostPlatform.system}.default
       # Nix helpers
       nix-inspect # TUI to browse nix config
       nix-tree # TUI to browse nix dependency graph/sizes
       unstable.nix-sweep # CLI to analyse nix store usage
       unstable.nix-forecast # CLI to see what is missing from the binary cache (e.g. nix-forecast -b "https://cache.nixos.org" -b "https://cachix.cachix.org" -b "https://devenv.cachix.org" -b "https://nix-community.cachix.org" -b "https://wezterm.cachix.org" -b "https://hermes-agent.cachix.org" -c ".#nixosConfigurations.nix-media-docker" --show-missing)
-      unstable.hydra-check # CLI to check hydra build status (e.g. hydra-check --channel nixos/release-26.05-small)
+      unstable.hydra-check # CLI to check hydra build status (e.g. hydra-check --channel nixos/release-26.11-small)
       nvd
       ripgrep
       tmux
-      vim
+      unstable.vim
       inputs.wezterm.packages.${pkgs.stdenv.hostPlatform.system}.default.headless
       inputs.wezterm.packages.${pkgs.stdenv.hostPlatform.system}.default.terminfo
       wget
@@ -285,18 +284,11 @@ in {
   };
 
   services = {
-    angrr =
-      {
-        # Automatically remove old GC roots that haven't been touched in the last 14 days
-        enable = true;
-
-        # TODO: Remove conditional after 26.11 is released and we can drop support for 26.05 specific option.
-        settings =
-          if (lib.trivial.release == "26.05")
-          then {period = "14d";}
-          else {};
-      }
-      // (lib.optionalAttrs (lib.trivial.release != "26.05") {period = "14d";});
+    angrr = {
+      # Automatically remove old GC roots that haven't been touched in the last 14 days
+      enable = true;
+      period = "14d";
+    };
 
     openssh = {
       enable = true;
@@ -314,10 +306,11 @@ in {
 
     netbird = {
       enable = true;
-      package = pkgs.unstable.netbird;
+      package = pkgs.unstable-small.netbird;
     };
 
-    eternal-terminal.enable = true;
+    # TODO: Re-enable once eternal-terminal is fixed upstream and stops breaking the build
+    eternal-terminal.enable = false;
 
     # nginx defaults
     nginx = {
@@ -477,12 +470,16 @@ in {
 
   time.timeZone = "America/Los_Angeles";
 
-  boot.kernel.sysctl = {
-    # Try out TCP BBR, to see if it improves network throughput/latency
-    "net.core.default_qdisc" = "fq";
-    "net.ipv4.tcp_congestion_control" = "bbr";
+  boot = {
+    zswap.enable = lib.mkDefault (config.swapDevices != []);
 
-    "vm.swappiness" = "1";
+    kernel.sysctl = {
+      # Try out TCP BBR, to see if it improves network throughput/latency
+      "net.core.default_qdisc" = "fq";
+      "net.ipv4.tcp_congestion_control" = "bbr";
+
+      "vm.swappiness" = "1";
+    };
   };
 
   # Power management defaults
@@ -492,5 +489,8 @@ in {
   };
 
   # Enable default roles
-  roles.alloy.enable = true;
+  roles = {
+    alloy.enable = true;
+    neovim.enable = true;
+  };
 }

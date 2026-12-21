@@ -37,11 +37,6 @@
 
   forgejoSshHost = (import ../../common/network.nix).hosts.nix-shitfucker.fqdn;
 
-  # Internal hosts the agent may reach despite the LAN-wide deny below: each
-  # becomes a whole-host ACCEPT in hermes-egress, ahead of the RFC1918 drops.
-  # DEFAULT EMPTY — the agent is hostile; add hosts deliberately. (DNS needs no
-  # entry; it goes to the host resolver on the veth.) For a single port, prefer
-  # allowedInternalServices below.
   # nmd is whole-host: the agent uses several of its services (Forgejo, ntfy, …).
   allowedInternalHosts = [(import ../../common/network.nix).ips.nix-media-docker];
 
@@ -54,9 +49,8 @@
     }
   ];
 
-  # Private (RFC1918 / link-local / CGNAT) IPv4 ranges the agent must NOT reach,
-  # EXCEPT the allowlisted hosts above. Enforced host-side in the hermes-egress
-  # chain on the container's veth. IPv6 is not provisioned for the container.
+  # Private IPv4 ranges are blocked after the explicit grants; unprovisioned
+  # container IPv6 is blocked without changing other host interfaces.
   lanDenyCidrs = [
     "10.0.0.0/8"
     "172.16.0.0/12"
@@ -65,22 +59,9 @@
     "100.64.0.0/10" # CGNAT
   ];
 
-  # Body of the `hermes-egress` iptables chain: allow the explicit hosts and
-  # port-scoped services first, then deny the private ranges. Evaluated
-  # top-to-bottom, so allow wins over deny; anything not matched falls through
-  # to the internet.
-  egressRules = lib.concatStringsSep "\n" (
-    (map (host: "iptables -A hermes-egress -d ${host} -j ACCEPT") allowedInternalHosts)
-    ++ (lib.concatMap (
-        svc:
-          map (
-            port: "iptables -A hermes-egress -d ${svc.host} -p tcp --dport ${toString port} -j ACCEPT"
-          )
-          svc.ports
-      )
-      allowedInternalServices)
-    ++ (map (cidr: "iptables -A hermes-egress -d ${cidr} -j DROP") lanDenyCidrs)
-  );
+  firewallTable = import ./hermes-firewall.nix {
+    inherit lib vethHost hostAddress allowedInternalHosts allowedInternalServices lanDenyCidrs;
+  };
 
   # Host↔container point-to-point veth (a /30 link, never forwarded → not LAN).
   # Both addresses are consumed by containers.hermes below (nixos-containers
@@ -89,6 +70,7 @@
   localAddress = "10.100.0.2";
   externalInterface = "ens18";
   vethHost = "ve-hermes";
+  webappPort = toString config.containers.hermes.config.services.hermes-agent.settings.webapp.port;
 
   # Forwarded into the container so the TUI can identify the terminal and enable
   # modified-key reporting (Shift+Enter). Every hop must cooperate: the client
@@ -128,7 +110,7 @@
   '';
 in {
   # Neovim role pulls in npm, which we do not want anywhere on this host.
-  roles.neovim.enable = lib.mkForce false;
+  roles.neovim.extraTools = lib.mkForce false;
 
   # Host-side hermes user/group: owns the bind-mounted state on disk and lets
   # regular users in the hermes group share the workspace.
@@ -152,17 +134,49 @@ in {
   # homeMode 2770 (setgid + group-rwx) is essential: the default 0700 would lock
   # the hermes group out, so users like doot could not access the shared state.
   users = {
-    groups.hermes.gid = hermesGid;
-    users.hermes = {
-      isSystemUser = true;
-      uid = hermesUid;
-      group = "hermes";
-      home = "/var/lib/hermes";
-      createHome = true;
-      homeMode = "2770";
+    groups = {
+      hermes.gid = hermesGid;
+      hermes-webapp-tunnel = {};
     };
-    users.doot.extraGroups = ["hermes"];
+    users = {
+      hermes = {
+        isSystemUser = true;
+        uid = hermesUid;
+        group = "hermes";
+        home = "/var/lib/hermes";
+        createHome = true;
+        homeMode = "2770";
+      };
+      doot.extraGroups = ["hermes"];
+      hermes-webapp-tunnel = {
+        isSystemUser = true;
+        group = "hermes-webapp-tunnel";
+        hashedPassword = "*";
+      };
+    };
   };
+
+  # Forwarding needs no session channel; reject shells, commands, and SFTP.
+  services.openssh.extraConfig = ''
+    Match User hermes-webapp-tunnel
+      AuthenticationMethods publickey
+      AuthorizedKeysFile /etc/ssh/authorized_keys.d/%u
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      AllowTcpForwarding local
+      AllowStreamLocalForwarding no
+      PermitOpen ${localAddress}:${webappPort}
+      PermitListen none
+      GatewayPorts no
+      AllowAgentForwarding no
+      X11Forwarding no
+      PermitTTY no
+      PermitUserRC no
+      PermitTunnel no
+      MaxSessions 0
+      ForceCommand ${pkgs.coreutils}/bin/false
+    Match all
+  '';
 
   # ── The agent runs ONLY inside this declarative container ─────────────────
   # The ~5 GB hermes uv2nix closure is excluded from the Proxmox IMAGE build in
@@ -237,9 +251,25 @@ in {
       hermesUid,
       hermesGid,
       ...
-    }: {
+    }: let
+      hermesCfg = config.services.hermes-agent;
+      copilotSrc = "${inputs.hermes-labs-plugins}/github-copilot";
+      copilotEtc = "hermes/plugins/github-copilot";
+      # The CLI is self-contained; Hermes does not need Karakeep's web server and workers.
+      karakeepCli = pkgs.runCommand "karakeep-cli-${pkgs.karakeep.version}" {nativeBuildInputs = [pkgs.makeWrapper];} ''
+        install -Dm444 ${pkgs.karakeep}/lib/karakeep/apps/cli/dist/index.mjs "$out/lib/karakeep.mjs"
+        makeWrapper ${lib.getExe pkgs.nodejs-slim} "$out/bin/karakeep" \
+          --set XDG_CONFIG_HOME /var/lib/hermes-secrets \
+          --unset KARAKEEP_API_KEY \
+          --set KARAKEEP_SERVER_ADDR https://karakeep.${nmdFqdn} \
+          --add-flags "$out/lib/karakeep.mjs"
+        mkdir -p "$out/share/hermes/skills/karakeep"
+        "$out/bin/karakeep" skill > "$out/share/hermes/skills/karakeep/SKILL.md"
+      '';
+    in {
       imports = [
         inputs.hermes-agent.nixosModules.default
+        ./hermes-state-init.nix
         inputs.priv.nixosModules.hermesPriv
 
         # The container intentionally does not inherit anything from the host,
@@ -279,7 +309,7 @@ in {
         alejandra
         bat
         delta
-        inputs.devenv.packages.${pkgs.stdenv.hostPlatform.system}.devenv
+        inputs.devenv.packages.${pkgs.stdenv.hostPlatform.system}.devenv # This is probably a dumb idea...
         eza
         fd
         file
@@ -372,6 +402,8 @@ in {
       # ── THE Hermes config — single source of truth, defined once, here ────
       services.hermes-agent = {
         enable = true;
+        package = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.minimal;
+        extraDependencyGroups = ["matrix" "matrix-e2ee"];
 
         # CLI on the container PATH + HERMES_HOME exported, so the machinectl
         # TUI wrapper and the gateway share one state dir.
@@ -390,28 +422,35 @@ in {
         settings = {
           # Hand-bumped: managed installs refuse the config writes that would
           # otherwise advance this on update.
-          _config_version = 39;
+          _config_version = 57;
 
           model = {
             provider = "copilot";
-            default = "gpt-6-astra";
+            default = "gpt-6.3-astra";
           };
           context = {
             engine = "lcm";
           };
           lcm.context_threshold = 0.70;
-          plugins.enabled = [
-            "hermes-lcm"
-          ];
+          plugins = {
+            enabled = [
+              "github-copilot"
+              "hermes-lcm"
+              "dashboard_auth/basic"
+            ];
+            disabled = [
+              "dashboard_auth/nous"
+              "dashboard_auth/self_hosted"
+              "dashboard_auth/session_token"
+              "dashboard_auth/drain"
+            ];
+            auto_apply = false;
+            auto_update_check_hours = 0;
+            hermes-memory-store.embeddings = "off";
+          };
           memory = {
             memory_enabled = true;
             user_profile_enabled = true;
-            # Holographic provider: a bundled, fully-local memory plugin storing
-            # structured facts in SQLite at $HERMES_HOME/memory_store.db. Runs
-            # alongside built-in memory (never replaces it), adds entity
-            # resolution, trust scoring, and HRR compositional retrieval. Needs
-            # no API key, no LLM, and no network — the embedding/HRR math is the
-            # only dependency, satisfied by numpy in extraPythonPackages below.
             provider = "holographic";
             user_char_limit = 2750;
           };
@@ -428,17 +467,38 @@ in {
             memory_notifications = "verbose";
           };
           privacy.redact_pii = true;
-          dashboard.theme = "ember";
+          security.allow_lazy_installs = false;
+          telemetry.shared_metrics = {
+            enabled = false;
+            send = false;
+            # Hermes asks again unless the opt-out matches the current offer version.
+            offer_version = 2;
+          };
+          webapp = {
+            enabled = true;
+            host = "0.0.0.0";
+            port = 9120;
+            public_url = "https://hermes.${nmdFqdn}";
+          };
+          dashboard = {
+            theme = "ember";
+            # SSH opens the upstream connection from the host's veth address.
+            trusted_proxies = [hostAddress];
+            basic_auth.username = "admin";
+            session_token_auth.enabled = false;
+          };
           agent = {
+            clarify_timeout = 0;
             environment_hint = "You are running inside a locked-down NixOS container: no nix daemon, no package managers, and network access restricted to the internet only (no local network).";
             reasoning_effort = "xhigh";
           };
+          skills.external_dirs = ["${karakeepCli}/share/hermes/skills"];
           terminal.cwd = "/var/lib/hermes/workspace";
         };
 
         mcpServers = {
           nixos = {
-            command = "mcp-nixos";
+            command = "${pkgs.mcp-nixos}/bin/mcp-nixos";
             args = ["--"];
           };
           # TODO: Re-enable after memory issues are sorted out. Each spawned process consumes 4-8 GB of memory, even before it does anything...
@@ -489,16 +549,10 @@ in {
         environmentFiles = ["/var/lib/hermes-secrets/agent.env"];
 
         # No compilers or package managers visible to the agent.
-        extraPackages = [];
+        extraPackages = [karakeepCli];
 
-        # numpy enables the holographic memory provider's full HRR (Holographic
-        # Reduced Representation) retrieval — the reason/related/contradict
-        # compositional queries. Without it the provider still loads but
-        # silently degrades to FTS5 keyword search only. This lands on the
-        # agent's PYTHONPATH (not the sealed venv rebuild). numpy ships
-        # pre-compiled native (C/Cython) extensions via nixpkgs, so no build
-        # toolchain or package manager is exposed to the agent at runtime.
-        extraPythonPackages = [pkgs.python312Packages.numpy];
+        # HRR needs NumPy built for Hermes' interpreter.
+        extraPythonPackages = [hermesCfg.package.python.pkgs.numpy];
 
         extraPlugins = [
           (pkgs.fetchFromGitHub {
@@ -509,6 +563,18 @@ in {
           })
         ];
       };
+
+      # Hermes copies directory modes into its snapshots; link the files, not their directories.
+      environment.etc = lib.genAttrs' (lib.filesystem.listFilesRecursive copilotSrc) (source: let
+        relative = builtins.unsafeDiscardStringContext (lib.removePrefix "${copilotSrc}/" source);
+      in
+        lib.nameValuePair "${copilotEtc}/${relative}" {inherit source;});
+
+      # Memory loading and migration checks require canonical plugin names.
+      systemd.tmpfiles.rules = [
+        "L+ ${hermesCfg.stateDir}/.hermes/plugins/github-copilot - ${hermesCfg.user} ${hermesCfg.group} - /etc/${copilotEtc}"
+        "L+ ${hermesCfg.stateDir}/.hermes/plugins/holographic - ${hermesCfg.user} ${hermesCfg.group} - ${inputs.hermes-holographic}"
+      ];
 
       # Defense-in-depth on top of the module baseline (which already sets
       # NoNewPrivileges, ProtectSystem=strict, PrivateTmp): drop all capabilities
@@ -558,38 +624,47 @@ in {
       internalInterfaces = [vethHost];
     };
 
-    firewall = {
-      # Let the container reach the host's DNS stub on the veth (this is host
-      # INPUT, not LAN forwarding). DNS is the ONLY host service exposed.
-      interfaces.${vethHost} = {
-        allowedUDPPorts = [53];
-        allowedTCPPorts = [53];
-      };
-
-      # LAN isolation for the container's forwarded traffic, in a dedicated
-      # `hermes-egress` chain so the rule order is explicit and self-contained
-      # (no dependence on insertion position vs. the nat module's FORWARD jump):
-      # the chain is evaluated top-to-bottom — ACCEPT the allowlisted hosts,
-      # then DROP the private ranges, then fall through to internet. With
-      # allowedInternalHosts empty (default), the container reaches the internet
-      # and nothing on the LAN. Raw iptables because the typed extraForwardRules
-      # needs the nftables backend this host doesn't run (see PR notes).
-      # Verify after rebuild: `iptables -L hermes-egress -n`.
-      extraCommands = ''
-        # create-or-flush — idempotent across firewall reloads
-        iptables -N hermes-egress 2>/dev/null || iptables -F hermes-egress
-        ${egressRules}
-        # jump from FORWARD exactly once (guard against stacking on reload)
-        iptables -C FORWARD -i ${vethHost} -j hermes-egress 2>/dev/null \
-          || iptables -A FORWARD -i ${vethHost} -j hermes-egress
-      '';
-
-      extraStopCommands = ''
-        iptables -D FORWARD -i ${vethHost} -j hermes-egress 2>/dev/null || true
-        iptables -F hermes-egress 2>/dev/null || true
-        iptables -X hermes-egress 2>/dev/null || true
-      '';
+    nftables = {
+      enable = true;
+      flushRuleset = false;
+      tables.hermes-confinement = firewallTable;
     };
+    firewall = {
+      backend = "nftables";
+      # An accept in the confinement table still passes through the host firewall.
+      interfaces.${vethHost} = {
+        allowedTCPPorts = [53];
+        allowedUDPPorts = [53];
+      };
+    };
+  };
+
+  assertions = [
+    {
+      assertion = config.networking.firewall.enable && config.networking.firewall.backend == "nftables";
+      message = "Hermes confinement requires the host nftables firewall.";
+    }
+  ];
+
+  # The legacy firewall can remove its guard before native rules are installed.
+  system.preSwitchChecks.hermes-firewall-backend = ''
+    case "''${2:-}" in
+      boot|dry-activate) exit 0 ;;
+    esac
+    if [ -e /run/current-system/etc/systemd/system/firewall.service ]; then
+      state=$(${pkgs.systemd}/bin/systemctl show --property=ActiveState --value container@hermes.service) || exit 1
+      if [ "$state" != inactive ]; then
+        echo "Stop container@hermes.service before switching firewall backends; alternatively use nixos-rebuild boot and reboot." >&2
+        exit 1
+      fi
+    fi
+  '';
+
+  systemd.services.nftables = {
+    before = ["container@hermes.service"];
+    requiredBy = ["container@hermes.service"];
+    # Stop the dependent container but retain all managed firewall/NAT tables.
+    serviceConfig.ExecStop = lib.mkForce [];
   };
 
   environment.systemPackages = [

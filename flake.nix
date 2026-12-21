@@ -19,8 +19,9 @@
   };
 
   inputs = {
-    nixpkgs.url = "https://channels.nixos.org/nixos-26.05-small/nixexprs.tar.xz";
-    nixpkgs-unstable.url = "https://channels.nixos.org/nixos-unstable-small/nixexprs.tar.xz";
+    nixpkgs.url = "https://channels.nixos.org/nixos-26.11/nixexprs.tar.zst";
+    nixpkgs-unstable.url = "https://channels.nixos.org/nixos-unstable/nixexprs.tar.zst";
+    nixpkgs-unstable-small.url = "https://channels.nixos.org/nixos-unstable-small/nixexprs.tar.zst";
 
     # Keep upstream's dependency pins for ABI compatibility and cache hits.
     devenv.url = "github:cachix/devenv";
@@ -54,7 +55,7 @@
       # I am not sure why this broke, but for now setting the url to the github repo + directory with the sub flake seems to work :/
       # url = "path:./priv";
       url = "github:doot/nixos-config?dir=priv";
-      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.nixpkgs.follows = "nixpkgs-unstable";
     };
 
     home-manager = {
@@ -78,9 +79,16 @@
     #   inputs.nixpkgs.follows = "nixpkgs-unstable";
     # };
 
-    hermes-agent = {
-      url = "github:NousResearch/hermes-agent";
-      inputs.nixpkgs.follows = "nixpkgs-unstable";
+    hermes-agent.url = "github:NousResearch/hermes-agent";
+
+    hermes-holographic = {
+      url = "github:itpartypattaya/hermes-plugin-holographic";
+      flake = false;
+    };
+
+    hermes-labs-plugins = {
+      url = "github:NousResearch/hermes-labs-plugins";
+      flake = false;
     };
   };
 
@@ -88,6 +96,7 @@
     self,
     nixpkgs,
     nixpkgs-unstable,
+    nixpkgs-unstable-small,
     arion,
     priv,
     home-manager,
@@ -118,9 +127,10 @@
             inherit (prev.stdenv.hostPlatform) system;
             inherit (prev) config;
           };
-          # TODO: Temporary fix to resolve sops-nix build issue. Remove once upstream fix
-          # is in: https://github.com/Mic92/sops-nix/issues/983, https://github.com/Mic92/sops-nix/pull/984 }
-          buildGo125Module = prev.buildGoModule;
+          unstable-small = import nixpkgs-unstable-small {
+            inherit (prev.stdenv.hostPlatform) system;
+            inherit (prev) config;
+          };
         })
       ];
     };
@@ -152,6 +162,15 @@
     nix.nixPath = ["nixpkgs=${inputs.nixpkgs}"]; # Setting this may help nixd resolve
     # Set the formatter for `nix fmt`
     formatter.x86_64-linux = nixpkgs.legacyPackages.x86_64-linux.alejandra;
+
+    checks.x86_64-linux = {
+      homelab-tools = toolsConfig.outputs.homelab-tools-tests;
+      neovim-role = import ./tests/neovim-role.nix {host = self.nixosConfigurations.${host_slop};};
+      neovim-treesitter = import ./tests/neovim-treesitter.nix {host = self.nixosConfigurations.${host_slop};};
+      hermes-webapp = import ./tests/hermes-webapp.nix {inherit inputs;};
+      hermes-state-init = import ./tests/hermes-state-init.nix {inherit inputs;};
+      hermes-firewall = (import ./tests/hermes-firewall.nix {inherit inputs;}).check;
+    };
 
     nixosConfigurations = {
       ${host_nmd} = mkHost {
@@ -209,7 +228,5 @@
       nsf-proxmox = self.nixosConfigurations.nix-shitfucker.config.system.build.images.proxmox;
       slop-proxmox = self.nixosConfigurations.nix-slopfucker.config.system.build.images.proxmox;
     };
-
-    checks.x86_64-linux.homelab-tools = toolsConfig.outputs.homelab-tools-tests;
   };
 }

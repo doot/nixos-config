@@ -11,11 +11,15 @@
   network = import ../../common/network.nix;
   watchstate = config.virtualisation.arion.projects.watchstate.settings.watchstate;
   streamystats = config.virtualisation.arion.projects.streamystats.settings.streamystats;
+  tracearr = config.virtualisation.arion.projects.tracearr.settings.tracearr;
+  jellydash = config.virtualisation.arion.projects.jellydash.settings.jellydash;
+  jellyglance = config.virtualisation.arion.projects.jellyglance.settings.jellyglance;
   jellyfinTranscodeDir = "/run/jellyfin-transcodes";
 in {
   imports = [
     (modulesPath + "/virtualisation/proxmox-lxc.nix")
     ./hardware-configuration.nix # Include the results of the hardware scan.
+    ./hermes.nix
   ];
 
   environment.systemPackages = with pkgs; [
@@ -39,9 +43,12 @@ in {
   # Disable stub and override default nameservers, pihole use port 53 instead
   networking = {
     nameservers = [network.ips.nix-media-docker network.ips.shitholder]; # override due to disabled stub listener
-    firewall.allowedTCPPorts = [
-      32400 # Plex
-    ];
+    firewall = {
+      checkReversePath = "strict";
+      allowedTCPPorts = [
+        32400 # Plex
+      ];
+    };
   };
   services.resolved.settings.Resolve.DNSStubListener = "no";
 
@@ -71,7 +78,7 @@ in {
       backend = "docker";
       projects =
         lib.genAttrs
-        ["pihole" "freshrss" "librenms" "plex" "monitoring" "scrobble" "watchstate" "streamystats"]
+        ["pihole" "freshrss" "librenms" "plex" "monitoring" "scrobble" "watchstate" "streamystats" "tracearr" "jellydash" "jellyglance"]
         (name: {
           serviceName = name; # systemd service name
           settings.imports = [../../arion/${name}];
@@ -100,6 +107,16 @@ in {
       "d ${watchstate.dataDir} 0700 ${arionCommon.puid} ${arionCommon.pgid} -"
       # The image assigns PostgreSQL ownership; preserve it on rebuild.
       "d ${streamystats.dataDir} 0700 - - -"
+      "d ${jellydash.dataDir} 0700 ${arionCommon.puid} ${arionCommon.pgid} -"
+      "d ${tracearr.dataDir} 0700 ${arionCommon.puid} ${arionCommon.pgid} -"
+      "d ${tracearr.dataDir}/data 0700 ${arionCommon.puid} ${arionCommon.pgid} -"
+      "d ${tracearr.dataDir}/postgres 0700 ${arionCommon.puid} ${arionCommon.pgid} -"
+      "d ${tracearr.dataDir}/redis 0700 ${arionCommon.puid} ${arionCommon.pgid} -"
+      "d ${jellyglance.dataDir} 0700 ${arionCommon.puid} ${arionCommon.pgid} -"
+      "d ${jellyglance.dataDir}/config 0700 ${arionCommon.puid} ${arionCommon.pgid} -"
+      "f ${jellyglance.dataDir}/config/client-env.js 0600 ${arionCommon.puid} ${arionCommon.pgid} -"
+      "d ${jellyglance.dataDir}/backups 0700 ${arionCommon.puid} ${arionCommon.pgid} -"
+      "d ${jellyglance.dataDir}/postgres 0700 ${arionCommon.puid} ${arionCommon.pgid} -"
     ];
 
     suppressedSystemUnits = [
@@ -144,12 +161,22 @@ in {
   hardware.graphics = {
     enable = true;
     enable32Bit = true;
-    extraPackages = with pkgs; [intel-media-driver]; # TODO: Might be needed for hardware acceleration in jellyfin, but not sure. Potentially remove, if not needed.
+    extraPackages = with pkgs; [intel-media-driver];
   };
 
   services = {
+    nginx.workerProcesses = 4;
+
     ntfy-sh = {
       enable = true;
+      # A newer fallback could migrate the database past the stable backport.
+      package = let
+        patchedVersion = "2.38.3";
+        fallback = pkgs.unstable-small.ntfy-sh;
+      in
+        lib.mkIf (lib.versionOlder pkgs.ntfy-sh.version patchedVersion) (
+          assert lib.assertMsg (fallback.version == patchedVersion) "ntfy: expected fallback ${patchedVersion}, got ${fallback.version}; review database compatibility"; fallback
+        );
       # Secret env file providing NTFY_AUTH_USERS + NTFY_AUTH_TOKENS. Generate
       # with `ntfy user hash` (bcrypt) and `ntfy token generate`:
       #   NTFY_AUTH_USERS='hermes...user'
@@ -178,10 +205,11 @@ in {
 
     audiobookshelf = {
       enable = true;
+      package = pkgs.unstable-small.audiobookshelf;
     };
 
     karakeep = {
-      package = pkgs.unstable.karakeep;
+      package = pkgs.unstable-small.karakeep;
       enable = true;
       browser.enable = true;
       meilisearch.enable = true;
@@ -202,8 +230,6 @@ in {
       };
     };
 
-    meilisearch.package = pkgs.meilisearch;
-
     readeck = {
       package = pkgs.unstable.readeck;
       enable = false; # TODO: Temporarily disable as I am not actively using it
@@ -220,30 +246,31 @@ in {
       enable = true;
       mediaDir = "/media-nfs/pinchflat/";
       secretsFile = "/home/doot/secret_test/pinchflat/env";
-      package = pkgs.unstable.pinchflat;
+      package = pkgs.unstable-small.pinchflat-ngx;
     };
 
     actual = {
       enable = true;
       settings.port = 9345;
-      package = pkgs.unstable.actual-server;
+      package = pkgs.unstable-small.actual-server;
     };
 
     jellyfin = {
-      package = pkgs.unstable.jellyfin;
+      package = pkgs.unstable-small.jellyfin;
       enable = true;
       cacheDir = "/plex/jellyfin/cache";
       # metadata dir is manually configured to "/plex/jellyfin/metadata", but cannot be configured in the service.
       hardwareAcceleration = {
         enable = true;
-        type = "nvenc";
-        device = "/dev/dri/by-path/pci-0000:01:00.0-render";
+        type = "vaapi";
+        device = "/dev/dri/renderD128";
       };
+      transcoding.enableHardwareEncoding = true;
     };
 
     seerr = {
       enable = true;
-      package = pkgs.unstable.seerr;
+      package = pkgs.unstable-small.seerr;
     };
   };
 
@@ -255,6 +282,7 @@ in {
     borg = {
       enable = true;
       jobName = "borg-nmd";
+      verifyAt = "Sat *-*-01..07 08:00";
       repo = "ssh://proxmox-borg@192.168.1.60:2222/volume1/proxmox-nfs/borg-nmd";
       # freshrss/grafana/etc. sqlite DBs are copied live, so borg warns "file
       # changed while we backed it up" (exit 1) and every run is marked failed
@@ -288,7 +316,6 @@ in {
 
     nginx-proxy = {
       enable = true;
-      workerProcesses = 4;
       workerConnections = 10000;
       openFileLimit = {
         soft = 65536;
@@ -332,6 +359,9 @@ in {
         {
           name = "ms";
           port = 9078;
+          extraConfig = ''
+            proxy_buffering off;
+          '';
         }
         {
           name = "cadvisor";
@@ -341,7 +371,6 @@ in {
           name = "plex";
           port = 32400;
           extraConfig = ''
-            rewrite ^/$ /web permanent;
             proxy_buffering off;
           '';
         }
@@ -356,6 +385,43 @@ in {
           extraConfig = ''
             proxy_buffering off;
             proxy_read_timeout 3600s;
+          '';
+        }
+        {
+          name = "tracearr";
+          inherit (tracearr) port;
+          allowAddresses = network.localClientCidrs;
+          replaceForwardedHeaders = true;
+          extraConfig = ''
+            proxy_buffering off;
+            proxy_read_timeout 3600s;
+            client_max_body_size 512M;
+          '';
+        }
+        {
+          name = "jellydash";
+          inherit (jellydash) port;
+          allowAddresses = network.localClientCidrs;
+          replaceForwardedHeaders = true;
+          extraConfig = ''
+            proxy_buffering off;
+            proxy_read_timeout 600s;
+            client_max_body_size 24M;
+          '';
+        }
+        {
+          name = "jellyglance";
+          inherit (jellyglance) port;
+          allowAddresses = network.localClientCidrs;
+          replaceForwardedHeaders = true;
+          # Upstream matches case-insensitively and writes uploads before checking setup.
+          extraLocations."~* ^/backup/first-run/restore".return = "403";
+          extraConfig = ''
+            proxy_buffering off;
+            proxy_read_timeout 3600s;
+            client_max_body_size 512M;
+            # Block upstream's third-party analytics script.
+            add_header Content-Security-Policy "script-src 'self' 'unsafe-inline'" always;
           '';
         }
         {
