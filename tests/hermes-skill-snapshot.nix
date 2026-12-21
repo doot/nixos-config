@@ -5,8 +5,8 @@
     module=tools/skill_manager_batch.py
     install -Dm644 "$src/$module" "$module"
     patchPhase
-    grep -q '^def _copy_skill_tree(' "$module"
     ${python}/bin/python3 -m py_compile "$module"
+    ${python}/bin/python3 -I -S -B ${./hermes-skill-snapshot.py} "$module"
     cp "$module" "$out"
   '';
 in
