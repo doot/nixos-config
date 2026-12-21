@@ -423,9 +423,7 @@ in {
               workspace = uv2nix.lib.workspace.loadWorkspace args;
               patchAgent = _: prev:
                 lib.optionalAttrs (prev ? hermes-agent) {
-                  hermes-agent = prev.hermes-agent.overrideAttrs (old: {
-                    patches = (old.patches or []) ++ [./hermes-skill-snapshot.patch];
-                  });
+                  hermes-agent = prev.hermes-agent.overrideAttrs (import ./hermes-skill-snapshot.nix);
                 };
             in
               workspace // {mkPyprojectOverlay = opts: lib.composeExtensions (workspace.mkPyprojectOverlay opts) patchAgent;};
