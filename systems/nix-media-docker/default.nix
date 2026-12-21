@@ -161,7 +161,7 @@ in {
   hardware.graphics = {
     enable = true;
     enable32Bit = true;
-    extraPackages = with pkgs; [intel-media-driver]; # TODO: Might be needed for hardware acceleration in jellyfin, but not sure. Potentially remove, if not needed.
+    extraPackages = with pkgs; [intel-media-driver];
   };
 
   services = {
@@ -262,9 +262,10 @@ in {
       # metadata dir is manually configured to "/plex/jellyfin/metadata", but cannot be configured in the service.
       hardwareAcceleration = {
         enable = true;
-        type = "nvenc";
-        device = "/dev/dri/by-path/pci-0000:01:00.0-render";
+        type = "vaapi";
+        device = "/dev/dri/renderD128";
       };
+      transcoding.enableHardwareEncoding = true;
     };
 
     seerr = {
@@ -281,6 +282,7 @@ in {
     borg = {
       enable = true;
       jobName = "borg-nmd";
+      verifyAt = "Sat *-*-01..07 08:00";
       repo = "ssh://proxmox-borg@192.168.1.60:2222/volume1/proxmox-nfs/borg-nmd";
       # freshrss/grafana/etc. sqlite DBs are copied live, so borg warns "file
       # changed while we backed it up" (exit 1) and every run is marked failed

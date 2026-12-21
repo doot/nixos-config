@@ -255,15 +255,17 @@ in {
       hermesCfg = config.services.hermes-agent;
       copilotSrc = "${inputs.hermes-labs-plugins}/github-copilot";
       copilotEtc = "hermes/plugins/github-copilot";
-      # FastMCP 3 requires MCP SDK 1; keep the override local to this server.
-      mcpNixos = pkgs.mcp-nixos.override {
-        python3Packages =
-          (pkgs.python3.override {
-            packageOverrides = _: prev: {
-              mcp = prev.mcp_1;
-            };
-          }).pkgs;
-      };
+      # The CLI is self-contained; Hermes does not need Karakeep's web server and workers.
+      karakeepCli = pkgs.runCommand "karakeep-cli-${pkgs.karakeep.version}" {nativeBuildInputs = [pkgs.makeWrapper];} ''
+        install -Dm444 ${pkgs.karakeep}/lib/karakeep/apps/cli/dist/index.mjs "$out/lib/karakeep.mjs"
+        makeWrapper ${lib.getExe pkgs.nodejs-slim} "$out/bin/karakeep" \
+          --set XDG_CONFIG_HOME /var/lib/hermes-secrets \
+          --unset KARAKEEP_API_KEY \
+          --set KARAKEEP_SERVER_ADDR https://karakeep.${nmdFqdn} \
+          --add-flags "$out/lib/karakeep.mjs"
+        mkdir -p "$out/share/hermes/skills/karakeep"
+        "$out/bin/karakeep" skill > "$out/share/hermes/skills/karakeep/SKILL.md"
+      '';
     in {
       imports = [
         inputs.hermes-agent.nixosModules.default
@@ -327,7 +329,7 @@ in {
         btop
         dig
         iperf3
-        mcpNixos
+        mcp-nixos
         shellcheck
         lua-language-server
         basedpyright
@@ -401,7 +403,7 @@ in {
       services.hermes-agent = {
         enable = true;
         package = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.minimal;
-        extraDependencyGroups = ["matrix"];
+        extraDependencyGroups = ["matrix" "matrix-e2ee"];
 
         # CLI on the container PATH + HERMES_HOME exported, so the machinectl
         # TUI wrapper and the gateway share one state dir.
@@ -420,11 +422,11 @@ in {
         settings = {
           # Hand-bumped: managed installs refuse the config writes that would
           # otherwise advance this on update.
-          _config_version = 52;
+          _config_version = 57;
 
           model = {
             provider = "copilot";
-            default = "gpt-6.2-astra";
+            default = "gpt-6.3-astra";
           };
           context = {
             engine = "lcm";
@@ -470,6 +472,8 @@ in {
           telemetry.shared_metrics = {
             enabled = false;
             send = false;
+            # Hermes asks again unless the opt-out matches the current offer version.
+            offer_version = 2;
           };
           webapp = {
             enabled = true;
@@ -489,6 +493,7 @@ in {
             environment_hint = "You are running inside a locked-down NixOS container: no nix daemon, no package managers, and network access restricted to the internet only (no local network).";
             reasoning_effort = "xhigh";
           };
+          skills.external_dirs = ["${karakeepCli}/share/hermes/skills"];
           terminal = {
             cwd = "/var/lib/hermes/workspace";
             font_family = "FiraCode Nerd Font";
@@ -497,7 +502,7 @@ in {
 
         mcpServers = {
           nixos = {
-            command = "${mcpNixos}/bin/mcp-nixos";
+            command = "${pkgs.mcp-nixos}/bin/mcp-nixos";
             args = ["--"];
           };
           # TODO: Re-enable after memory issues are sorted out. Each spawned process consumes 4-8 GB of memory, even before it does anything...
@@ -548,7 +553,7 @@ in {
         environmentFiles = ["/var/lib/hermes-secrets/agent.env"];
 
         # No compilers or package managers visible to the agent.
-        extraPackages = [];
+        extraPackages = [karakeepCli];
 
         # HRR needs NumPy built for Hermes' interpreter.
         extraPythonPackages = [hermesCfg.package.python.pkgs.numpy];

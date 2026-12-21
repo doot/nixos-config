@@ -1,4 +1,4 @@
-"""Exercise the evaluated nginx vhosts with public dummy credentials and a local backend."""
+"""Check Hermes consent and exercise the nginx vhosts with dummy credentials and a local backend."""
 
 import base64
 import hashlib
@@ -17,10 +17,13 @@ import tempfile
 import threading
 import time
 
+from hermes_cli.observability.shared_metrics_consent import consent_state
+
 HOST = "hermes.nmd.jhauschildt.com"
 PASSWORD = "public-test-password-not-a-production-credential"
 BASIC = "Basic " + base64.b64encode(f"admin:{PASSWORD}".encode()).decode()
 SETTINGS = json.loads(os.environ["TEST_CONFIG"])
+assert consent_state(SETTINGS)["decided"], "Hermes still prompts for usage statistics"
 COMMAND = shlex.split(SETTINGS["command"])
 SOURCE = Path(COMMAND[COMMAND.index("-c") + 1]).read_text()
 assert SETTINGS["upstream"].startswith("http://unix:"), "nginx still trusts an unprivileged TCP listener"
