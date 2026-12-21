@@ -506,6 +506,8 @@ in {
           privacy.redact_pii = true;
           security.allow_lazy_installs = false;
           monitoring = {
+            # Managed Hermes cannot persist a generated ID across restarts.
+            install_id = "8c10aa3f-93ed-49df-b2b2-a6360267c9cc";
             gateway_health_export = {
               enabled = true;
               diagnostic_events_enabled = false;
