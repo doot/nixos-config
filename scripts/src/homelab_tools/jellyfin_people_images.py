@@ -151,15 +151,17 @@ class API:
         """Validate the server URL and retain runtime credentials.
 
         :param url: HTTPS base URL, or HTTP URL for a loopback host.
-        :param token: Server API key; never included in reports.
-        :raises ValueError: If the URL is missing a host, uses an unsafe transport,
-            or includes credentials, a query, or a fragment.
+        :param token: Single-line server API key; never included in reports.
+        :raises ValueError: If the key contains CR or LF, or the URL lacks a host,
+            uses an unsafe transport, or includes credentials, a query, or a fragment.
         """
         parsed = urlsplit(url)
         if parsed.username or parsed.password or parsed.query or parsed.fragment:
             raise ValueError("URL must not contain credentials, query, or fragment")
         if not parsed.hostname or (parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1", "::1"))):
             raise ValueError("Use HTTPS, or loopback HTTP on the Jellyfin host")
+        if "\r" in token or "\n" in token:
+            raise ValueError("API key must not contain line breaks")
         self.url = url.rstrip("/")
         self.token = token
 
@@ -347,7 +349,7 @@ def main() -> int:
     :returns: Zero on completion, or two for broken portraits in audit mode.
     :raises SystemExit: With zero for help or two for invalid CLI arguments.
     :raises RuntimeError: If server preflight or the audit/refresh fails.
-    :raises ValueError: If the URL or server response is invalid.
+    :raises ValueError: If the URL, API key, or server response is invalid.
     :raises KeyError: If the server omits a required enumeration field.
     :raises TypeError: If a person page, row, ID, or name has an unexpected type.
     :raises OSError: If report creation or writing fails.

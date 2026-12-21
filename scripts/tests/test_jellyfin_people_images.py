@@ -318,6 +318,21 @@ class PeopleImagesTest(unittest.TestCase):
         )
         self.assertIsNone(result)
 
+    def test_cli_rejects_multiline_api_keys_without_echoing_them(self) -> None:
+        """Reject line breaks before connecting and keep the key out of diagnostics."""
+        for suffix in ("\n", "\r", "\r\nmore"):
+            with (
+                self.subTest(suffix=suffix),
+                patch.dict(os.environ, {"JELLYFIN_API_KEY": "fixture-key" + suffix}, clear=True),
+                patch("sys.argv", ["jellyfin-people-images", "--url", "http://localhost"]),
+                patch("sys.stderr", new_callable=io.StringIO) as stderr,
+                patch("socket.create_connection", side_effect=AssertionError) as connect,
+            ):
+                self.assertEqual(images.cli(), 1)
+                self.assertNotIn("fixture-key", stderr.getvalue())
+                self.assertEqual(stderr.getvalue(), "Stopped: API key must not contain line breaks\n")
+                connect.assert_not_called()
+
     def test_cli_help_shows_url_default_without_api_key(self) -> None:
         """Show the URL default without leaking keys, prompting, or connecting."""
         for url in (None, "https://example.com/jellyfin"):
