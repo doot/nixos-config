@@ -1,28 +1,5 @@
 {
   "nodes": {
-    "claude-code-nix": {
-      "inputs": {
-        "nixpkgs": [
-          "devenv-priv",
-          "devenv-base",
-          "nixpkgs"
-        ],
-        "systems": "systems"
-      },
-      "locked": {
-        "lastModified": 1797627679,
-        "narHash": "sha256-0qjYiq+Pv8doxPmH5+ITSX2uDJVgiQLGg287gXNFBIc=",
-        "owner": "sadjow",
-        "repo": "claude-code-nix",
-        "rev": "ebf398901699f0370c91c51baf6a8e460bd3dc62",
-        "type": "github"
-      },
-      "original": {
-        "owner": "sadjow",
-        "repo": "claude-code-nix",
-        "type": "github"
-      }
-    },
     "devenv": {
       "locked": {
         "dir": "src/modules",
@@ -57,27 +34,6 @@
         "owner": "doot",
         "repo": "devenv-base",
         "type": "github"
-      }
-    },
-    "devenv-priv": {
-      "inputs": {
-        "claude-code-nix": "claude-code-nix",
-        "devenv-base": [
-          "devenv-base"
-        ]
-      },
-      "locked": {
-        "lastModified": 1797824195,
-        "narHash": "sha256-GB63w7vUiTOiaF6heYiDvXJP9OXuHoUakZRo6F2oLUk=",
-        "ref": "refs/heads/main",
-        "rev": "48f9b4e789c70f754ade92c080286891422fe6f9",
-        "revCount": 31,
-        "type": "git",
-        "url": "ssh://git@github.com/doot/devenv-priv"
-      },
-      "original": {
-        "type": "git",
-        "url": "ssh://git@github.com/doot/devenv-priv"
       }
     },
     "flake-compat": {
@@ -228,11 +184,56 @@
         "type": "github"
       }
     },
+    "pyproject-build-systems": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "pyproject-nix": [
+          "pyproject-nix"
+        ],
+        "uv2nix": [
+          "uv2nix"
+        ]
+      },
+      "locked": {
+        "lastModified": 1794012432,
+        "narHash": "sha256-zBKFTg7tEGApNt+CEKI5+WNNomD5MZqYNBr+r6/Bmdg=",
+        "owner": "pyproject-nix",
+        "repo": "build-system-pkgs",
+        "rev": "bdbc5f8dd2ad6136bb2ccecb14f6ec343965b194",
+        "type": "github"
+      },
+      "original": {
+        "owner": "pyproject-nix",
+        "repo": "build-system-pkgs",
+        "type": "github"
+      }
+    },
+    "pyproject-nix": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1793820880,
+        "narHash": "sha256-NUMabnvaL/0Ah9WM9pBMXEp+dQjMSYjezZ/fNjXouLQ=",
+        "owner": "pyproject-nix",
+        "repo": "pyproject.nix",
+        "rev": "d43f0e74444c1f266c640fc49ce6ce6fb69d33c3",
+        "type": "github"
+      },
+      "original": {
+        "owner": "pyproject-nix",
+        "repo": "pyproject.nix",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "devenv": "devenv",
         "devenv-base": "devenv-base",
-        "devenv-priv": "devenv-priv",
         "git-hooks": [
           "devenv-base",
           "git-hooks"
@@ -241,7 +242,10 @@
           "devenv-base",
           "nixpkgs"
         ],
-        "self-flake": "self-flake"
+        "pyproject-build-systems": "pyproject-build-systems",
+        "pyproject-nix": "pyproject-nix",
+        "self-flake": "self-flake",
+        "uv2nix": "uv2nix"
       }
     },
     "self-flake": {
@@ -258,18 +262,26 @@
         "type": "path"
       }
     },
-    "systems": {
+    "uv2nix": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "pyproject-nix": [
+          "pyproject-nix"
+        ]
+      },
       "locked": {
-        "lastModified": 1791244623,
-        "narHash": "sha256-uuanbkFk8a313Zfrxdcz8Us/yQtaxNnKJtX8v0ZPpd8=",
-        "owner": "nix-systems",
-        "repo": "default",
-        "rev": "d36eeed142f88b5a636f2e3856a53c61654cf29b",
+        "lastModified": 1793272761,
+        "narHash": "sha256-3CE1CEwprYlHRlRVkXDkhqec0jjF9Cti7tdk8vVDsCM=",
+        "owner": "pyproject-nix",
+        "repo": "uv2nix",
+        "rev": "c361746c7d630d98b972378290547c8d35542a7a",
         "type": "github"
       },
       "original": {
-        "owner": "nix-systems",
-        "repo": "default",
+        "owner": "pyproject-nix",
+        "repo": "uv2nix",
         "type": "github"
       }
     }
