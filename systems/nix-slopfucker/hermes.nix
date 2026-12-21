@@ -485,6 +485,8 @@ in {
           telemetry.shared_metrics = {
             enabled = false;
             send = false;
+            # Hermes asks again unless the opt-out matches the current offer version.
+            offer_version = 2;
           };
           webapp = {
             enabled = true;

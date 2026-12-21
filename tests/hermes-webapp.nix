@@ -42,7 +42,9 @@ in
   "Shared metrics collection and sending must remain disabled";
     pkgs.runCommand "hermes-webapp-tests" {
       nativeBuildInputs = [pkgs.python3 pkgs.nginx pkgs.openssl pkgs.apacheHttpd];
+      PYTHONPATH = inputs.hermes-agent.outPath;
       TEST_CONFIG = builtins.toJSON {
+        inherit (settings) telemetry;
         command = cfg.systemd.services.nginx.serviceConfig.ExecStart;
         authFile = cfg.services.nginx.virtualHosts."hermes.${fqdn}".basicAuthFile;
         upstream = cfg.services.nginx.virtualHosts."hermes.${fqdn}".locations."/".proxyPass;
