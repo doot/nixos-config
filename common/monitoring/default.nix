@@ -8,6 +8,12 @@
   network = import ../network.nix;
   collector = config.services.opentelemetry-collector.settings;
   loki_port = 3100;
+
+  # OTLP/HTTP standard port; nginx needs the explicit endpoint.
+  otlp_http_port = 4318;
+  # OpenTelemetry SDK convention; the collector requires an endpoint.
+  otel_prometheus_exporter_port = 9464;
+
   nsf_fqdn = network.hosts.nix-shitfucker.fqdn;
   sh_fqdn = network.hosts.synology.fqdn;
   pve_fqdn = network.hosts.proxmox.fqdn;
@@ -119,9 +125,9 @@ in {
     opentelemetry-collector = {
       enable = true;
       settings = {
-        receivers.otlp.protocols.http.endpoint = "127.0.0.1:4318";
+        receivers.otlp.protocols.http.endpoint = "127.0.0.1:${toString otlp_http_port}";
         exporters.prometheus = {
-          endpoint = "127.0.0.1:9464";
+          endpoint = "127.0.0.1:${toString otel_prometheus_exporter_port}";
           # Drop stale gauges even when the collector itself remains reachable.
           metric_expiration = "3m";
         };
