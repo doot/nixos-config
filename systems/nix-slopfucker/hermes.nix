@@ -17,6 +17,10 @@
 
   # nmd's fqdn — fronts the agent's observability endpoints (Grafana/Prom/Loki).
   nmdFqdn = (import ../../common/network.nix).hosts.nix-media-docker.fqdn;
+  karakeepUrl = "https://karakeep.${nmdFqdn}";
+  karakeepConfigHome = "/var/lib/hermes-secrets";
+  karakeepConfig = "${karakeepConfigHome}/karakeep/config.json";
+  hasKarakeepConfig = builtins.hasAttr karakeepConfig config.containers.hermes.bindMounts;
 
   # ── The agent's git identity ───────────────────────────────────────────────
   # Path INSIDE the container where the private SSH key is mounted
@@ -259,12 +263,22 @@ in {
       karakeepCli = pkgs.runCommand "karakeep-cli-${pkgs.karakeep.version}" {nativeBuildInputs = [pkgs.makeWrapper];} ''
         install -Dm444 ${pkgs.karakeep}/lib/karakeep/apps/cli/dist/index.mjs "$out/lib/karakeep.mjs"
         makeWrapper ${lib.getExe pkgs.nodejs-slim} "$out/bin/karakeep" \
-          --set XDG_CONFIG_HOME /var/lib/hermes-secrets \
+          --set XDG_CONFIG_HOME ${karakeepConfigHome} \
           --unset KARAKEEP_API_KEY \
-          --set KARAKEEP_SERVER_ADDR https://karakeep.${nmdFqdn} \
+          --set KARAKEEP_SERVER_ADDR ${karakeepUrl} \
           --add-flags "$out/lib/karakeep.mjs"
         mkdir -p "$out/share/hermes/skills/karakeep"
         "$out/bin/karakeep" skill > "$out/share/hermes/skills/karakeep/SKILL.md"
+      '';
+      karakeepMcp = pkgs.callPackage ./karakeep-mcp.nix {};
+      # Only the MCP subprocess needs the CLI's mounted key in its environment.
+      startKarakeepMcp = pkgs.writeShellScript "karakeep-mcp" ''
+        set -eu
+        unset KARAKEEP_CUSTOM_HEADERS
+        KARAKEEP_API_KEY=$(${lib.getExe pkgs.jq} -er '.apiKey | strings | select(length > 0)' ${karakeepConfig})
+        export KARAKEEP_API_KEY
+        export KARAKEEP_API_ADDR=${karakeepUrl}
+        exec ${lib.getExe pkgs.nodejs-slim} ${karakeepMcp}/index.js
       '';
     in {
       imports = [
@@ -464,6 +478,7 @@ in {
             provider = "holographic";
             user_char_limit = 2750;
           };
+          desktop.font_family = "Fira Code";
           display = {
             skin = "slate";
             compact = true;
@@ -499,14 +514,25 @@ in {
           };
           agent = {
             clarify_timeout = 0;
-            environment_hint = "You are running inside a locked-down NixOS container: no nix daemon, no package managers, and network access restricted to the internet only (no local network).";
+            environment_hint = ''
+              You are running inside a locked-down NixOS container: no nix daemon, no package managers, and network access restricted to the internet only (no local network).
+              Prefer MCP tools over equivalent CLI commands in skills. Use Karakeep only to search and read bookmarks.
+            '';
             reasoning_effort = "xhigh";
           };
           skills.external_dirs = ["${karakeepCli}/share/hermes/skills"];
-          terminal.cwd = "/var/lib/hermes/workspace";
+          terminal = {
+            cwd = "/var/lib/hermes/workspace";
+            font_family = "FiraCode Nerd Font";
+          };
         };
 
         mcpServers = {
+          karakeep = lib.mkIf hasKarakeepConfig {
+            command = toString startKarakeepMcp;
+            tools.include = ["search-bookmarks" "get-bookmark" "get-bookmark-content"];
+            sampling.enabled = false;
+          };
           grafana = {
             command = lib.getExe pkgs.mcp-grafana;
             args = [
@@ -580,8 +606,15 @@ in {
         # nmd's NTFY_AUTH_TOKENS for user hermes.
         environmentFiles = ["/var/lib/hermes-secrets/agent.env"];
 
-        # No compilers or package managers visible to the agent.
-        extraPackages = [karakeepCli];
+        # Cron scripts run without the login shell's PATH.
+        extraPackages = [
+          karakeepCli
+          pkgs.curl
+          pkgs.diffutils
+          pkgs.gawk
+          pkgs.github-cli
+          pkgs.jq
+        ];
 
         # HRR needs NumPy built for Hermes' interpreter.
         extraPythonPackages = [hermesCfg.package.python.pkgs.numpy];
