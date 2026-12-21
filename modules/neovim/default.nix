@@ -6,6 +6,7 @@
   ...
 }: let
   cfg = config.roles.neovim;
+  nightly = inputs.neovim-nightly-overlay.packages.${pkgs.stdenv.hostPlatform.system}.default;
   inherit (pkgs.unstable.vimPlugins.nvim-treesitter) parsers queries;
   # LazyVim owns the Lua plugin; Nix supplies only its parsers and matching queries.
   grammarSite = pkgs.unstable.buildEnv {
@@ -34,6 +35,14 @@ in {
     };
   };
   config = lib.mkIf cfg.enable {
+    # Nightly's desktop filename must match the wrapper from its nixpkgs input.
+    nixpkgs.overlays = lib.optional cfg.extraTools (final: prev: {
+      wrapNeovim = package:
+        if package == nightly
+        then final.unstable.wrapNeovim package
+        else prev.wrapNeovim package;
+    });
+
     environment = {
       variables.NVIM_TREESITTER_GRAMMARS = toString grammarSite;
       systemPackages =
@@ -51,7 +60,7 @@ in {
     };
     programs = {
       neovim = lib.mkMerge [
-        {package = inputs.neovim-nightly-overlay.packages.${pkgs.stdenv.hostPlatform.system}.default;}
+        {package = nightly;}
         (lib.mkIf cfg.extraTools {
           enable = true;
           withPython3 = true;
