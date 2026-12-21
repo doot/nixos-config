@@ -84,12 +84,16 @@
 -        shutil.copytree(snap, pre_dir, symlinks=True)
 +        _copy_skill_tree(snap, pre_dir, restoring=True)
          return
-@@ -229,3 +294,3 @@
+@@ -229,10 +294,10 @@
      try:
 -        shutil.copytree(snap, pre_dir, symlinks=True)
 +        _copy_skill_tree(snap, pre_dir, restoring=True)
      except Exception:
-@@ -236,3 +301,3 @@
+         # Restore failed: put the half-applied state back rather than nothing.
+-        shutil.rmtree(pre_dir, ignore_errors=True)
++        _discard_tree(pre_dir)
+         aside.rename(pre_dir)
+         holder.rmdir()
          raise
 -    shutil.rmtree(holder, ignore_errors=True)
 +    _discard_tree(holder)
