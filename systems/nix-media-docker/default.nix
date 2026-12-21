@@ -162,6 +162,7 @@ in {
     enable = true;
     enable32Bit = true;
     extraPackages = with pkgs; [
+      # Jellyfin needs VA-API and legacy OpenCL for HDR trickplay on Coffee Lake.
       intel-media-driver
       intel-compute-runtime-legacy1
     ];
