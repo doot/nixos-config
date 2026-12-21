@@ -95,6 +95,7 @@ in {
       provision.datasources.settings.datasources = [
         {
           name = "Prometheus";
+          uid = "zfMLV6SGz";
           type = "prometheus";
           access = "proxy";
           url = "https://prom.${fqdn}";

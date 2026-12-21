@@ -429,7 +429,7 @@ in {
               workspace // {mkPyprojectOverlay = opts: lib.composeExtensions (workspace.mkPyprojectOverlay opts) patchAgent;};
           };
         });
-        extraDependencyGroups = ["matrix" "matrix-e2ee"];
+        extraDependencyGroups = ["matrix" "matrix-e2ee" "otlp"];
 
         # CLI on the container PATH + HERMES_HOME exported, so the machinectl
         # TUI wrapper and the gateway share one state dir.
@@ -505,6 +505,17 @@ in {
           };
           privacy.redact_pii = true;
           security.allow_lazy_installs = false;
+          monitoring = {
+            gateway_health_export = {
+              enabled = true;
+              diagnostic_events_enabled = false;
+              warning_error_events_enabled = false;
+            };
+            export.otlp = {
+              enabled = true;
+              endpoint = "https://otlp.${nmdFqdn}/v1/metrics";
+            };
+          };
           telemetry.shared_metrics = {
             enabled = false;
             send = false;
