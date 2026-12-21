@@ -478,6 +478,7 @@ in {
             provider = "holographic";
             user_char_limit = 2750;
           };
+          desktop.font_family = "Fira Code";
           display = {
             skin = "slate";
             compact = true;
@@ -520,7 +521,10 @@ in {
             reasoning_effort = "xhigh";
           };
           skills.external_dirs = ["${karakeepCli}/share/hermes/skills"];
-          terminal.cwd = "/var/lib/hermes/workspace";
+          terminal = {
+            cwd = "/var/lib/hermes/workspace";
+            font_family = "FiraCode Nerd Font";
+          };
         };
 
         mcpServers = {
