@@ -7,6 +7,8 @@
   stateRules = lib.filter (rule: lib.hasInfix " ${cfg.stateDir}" rule) config.systemd.tmpfiles.rules;
   envCredentials = lib.imap0 (i: path: "environment-${toString i}:${path}") cfg.environmentFiles;
 in
+  assert lib.assertMsg ((cfg.settings.monitoring.gateway_health_export.enabled or false) -> lib.trim (cfg.settings.monitoring.install_id or "") != "")
+  "Managed Hermes cannot persist a generated monitoring ID across restarts";
   assert lib.assertMsg (config.system.activationScripts.hermes-agent-setup.text == "")
   "Hermes activation must not write through agent-controlled state as root";
   assert lib.assertMsg (gateway.serviceConfig.User == cfg.user && cfg.user != "root" && lib.hasInfix "config.yaml" gateway.preStart)

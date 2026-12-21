@@ -6,7 +6,14 @@
   ...
 }: let
   network = import ../network.nix;
+  collector = config.services.opentelemetry-collector.settings;
   loki_port = 3100;
+
+  # OTLP/HTTP standard port; nginx needs the explicit endpoint.
+  otlp_http_port = 4318;
+  # OpenTelemetry SDK convention; the collector requires an endpoint.
+  otel_prometheus_exporter_port = 9464;
+
   nsf_fqdn = network.hosts.nix-shitfucker.fqdn;
   sh_fqdn = network.hosts.synology.fqdn;
   pve_fqdn = network.hosts.proxmox.fqdn;
@@ -38,6 +45,11 @@ in {
       # Override the user of the Grafana systemd unit to docker-media, as this the way the mounted NFS directory is set up.
       # systemd.services.grafana.serviceConfig.User = lib.mkForce "docker-media"; # this doesn't actually work well...
       prometheus.serviceConfig.User = lib.mkForce "docker-media";
+
+      opentelemetry-collector.serviceConfig = {
+        SupplementaryGroups = lib.mkForce [];
+        MemoryMax = "192M";
+      };
 
       # Explicitly add an EnvironmentFile to the pihole-exporter systemd unit as the module does not provide a way to do this natively
       prometheus-pihole-exporter.serviceConfig.EnvironmentFile = lib.mkForce "/home/doot/secret_test/pihole-exporter/primary.env";
@@ -95,6 +107,7 @@ in {
       provision.datasources.settings.datasources = [
         {
           name = "Prometheus";
+          uid = "zfMLV6SGz";
           type = "prometheus";
           access = "proxy";
           url = "https://prom.${fqdn}";
@@ -106,6 +119,26 @@ in {
           url = "http://127.0.0.1:${toString loki_port}";
         }
       ];
+    };
+
+    # Keep Prometheus pull-only. Alloy's Prometheus exporter requires a write endpoint.
+    opentelemetry-collector = {
+      enable = true;
+      settings = {
+        receivers.otlp.protocols.http.endpoint = "127.0.0.1:${toString otlp_http_port}";
+        exporters.prometheus = {
+          endpoint = "127.0.0.1:${toString otel_prometheus_exporter_port}";
+          # Drop stale gauges even when the collector itself remains reachable.
+          metric_expiration = "3m";
+        };
+        service = {
+          telemetry.metrics.level = "none";
+          pipelines.metrics = {
+            receivers = ["otlp"];
+            exporters = ["prometheus"];
+          };
+        };
+      };
     };
 
     prometheus = {
@@ -292,6 +325,22 @@ in {
             }
           ];
         }
+        {
+          job_name = "hermes";
+          static_configs = [{targets = [collector.exporters.prometheus.endpoint];}];
+          sample_limit = 64;
+          metric_relabel_configs = [
+            {
+              source_labels = ["__name__"];
+              action = "keep";
+              regex = "hermes_gateway_up|hermes_cron_.*";
+            }
+            {
+              action = "labelkeep";
+              regex = "__name__|job|instance|exported_instance|service_version|hermes_supervision_mode";
+            }
+          ];
+        }
         # TODO: re-enable once fix to command line args is released and in nixpkgs (see pihole exporter above)
         # {
         #   job_name = "pihole";
@@ -368,6 +417,19 @@ in {
       {
         name = "prom";
         inherit (config.services.prometheus) port;
+      }
+      {
+        name = "otlp";
+        onlySSL = true;
+        proxyRoot = false;
+        allowAddresses = [network.hosts.nix-slopfucker.ip];
+        extraLocations."= /v1/metrics" = {
+          proxyPass = "http://${collector.receivers.otlp.protocols.http.endpoint}/v1/metrics";
+          extraConfig = ''
+            limit_except POST { deny all; }
+            client_max_body_size 256k;
+          '';
+        };
       }
       {
         name = "uptime-kuma";
