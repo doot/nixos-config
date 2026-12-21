@@ -641,8 +641,12 @@ in {
           pkgs.jq
         ];
 
-        # HRR needs NumPy built for Hermes' interpreter.
-        extraPythonPackages = [hermesCfg.package.python.pkgs.numpy];
+        extraPythonPackages = with hermesCfg.package.python.pkgs; [
+          # HRR needs NumPy built for Hermes' interpreter.
+          numpy
+          # LCM's fallback parser cannot read the JSON in config.yaml.
+          pyyaml
+        ];
 
         extraPlugins = [
           (pkgs.fetchFromGitHub {
