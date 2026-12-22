@@ -1,5 +1,6 @@
 {
   config,
+  inputs,
   lib,
   pkgs,
   fqdn,
@@ -8,72 +9,60 @@
   ...
 }: let
   cfg = config.roles.nixos-changelog;
+  inherit (import ../../common/ntfy.nix) messageSizeLimit;
+  inherit (pkgs.stdenv.hostPlatform) system;
+  neovimNightly = inputs.neovim-nightly-overlay.packages.${system}.default;
+  useNeovimNightly = config.roles.neovim.enable && config.programs.neovim.package == neovimNightly;
 
-  notifyScript = pkgs.writeShellScript "nixos-changelog-notify" ''
-    profiles=$(ls -Hdv /nix/var/nix/profiles/system-*-link 2>/dev/null | tail -2)
-    if [ "$(echo "$profiles" | wc -l)" -lt 2 ]; then
-      echo "Not enough system profiles to diff, skipping"
-      exit 0
-    fi
-
-    old=$(echo "$profiles" | head -1)
-    new=$(echo "$profiles" | tail -1)
-
-    diff=$(${lib.getExe pkgs.nvd} --color=never diff "$old" "$new" 2>&1)
-
-    if ! printf '%s' "$diff" | ${pkgs.gnugrep}/bin/grep -qE "^(Version changes:|Added packages:|Removed packages:)"; then
-      echo "No package changes, skipping notification"
-      exit 0
-    fi
-
-    printf '%s' "$diff" | ${pkgs.curl}/bin/curl \
-      --silent \
-      -H "Title: NixOS update: ${hostname}" \
-      -H "Tags: package,nixos" \
-      --data-binary @- \
-      "${cfg.ntfyUrl}/${cfg.ntfyTopic}" \
-      || echo "Warning: failed to post to ntfy"
-  '';
+  notify = lib.getExe (pkgs.writeShellApplication {
+    name = "nixos-changelog-notify";
+    runtimeInputs = [pkgs.nvd pkgs.curl pkgs.python3];
+    runtimeEnv = {
+      CHANGELOG_HOST = hostname;
+      CHANGELOG_URL = "${cfg.ntfyUrl}/${cfg.ntfyTopic}";
+      NIGHTLIES = "${./nightlies.py}";
+      INLINE = "${./inline.py}";
+      MESSAGE_LIMIT = toString messageSizeLimit;
+      PROFILES = "/nix/var/nix/profiles";
+      REPORT_DIR = "/var/lib/nixos-upgrade-report";
+    };
+    text = builtins.readFile ./notify.sh;
+  });
 
   atomScript = pkgs.writeText "generate-atom.py" ''
-    import json, os, sys, urllib.request
+    import html, json, os, re, urllib.request
     from datetime import datetime, timezone
 
     NTFY_URL = "${cfg.ntfyUrl}"
     TOPIC = "${cfg.ntfyTopic}"
     FEED_DIR = "${cfg.atomFeed.feedDir}"
     FEED_FILE = FEED_DIR + "/feed.atom"
-    FQDN = "${fqdn}"
+    FEED_URL = "https://changelog.${fqdn}/feed.atom"
 
 
     def fetch_messages():
         url = f"{NTFY_URL}/{TOPIC}/json?poll=1&since=43200m"
-        try:
-            with urllib.request.urlopen(url, timeout=10) as resp:
-                messages = []
-                for line in resp.read().decode("utf-8").strip().split("\n"):
-                    if line.strip():
-                        try:
-                            msg = json.loads(line)
-                            if msg.get("event") == "message":
-                                attachment = msg.get("attachment") or {}
-                                if attachment.get("url") and msg.get("message", "").startswith("You received a file"):
-                                    try:
-                                        with urllib.request.urlopen(attachment["url"], timeout=15) as att_resp:
-                                            msg["message"] = att_resp.read().decode("utf-8", errors="replace")
-                                    except Exception as e:
-                                        print(f"Error fetching attachment {attachment.get('url')}: {e}", file=sys.stderr)
-                                messages.append(msg)
-                        except json.JSONDecodeError:
-                            pass
-                return messages
-        except Exception as e:
-            print(f"Error fetching messages: {e}", file=sys.stderr)
-            return []
+        with urllib.request.urlopen(url, timeout=10) as resp:
+            for line in resp:
+                if not line.strip():
+                    continue
+                msg = json.loads(line)
+                if msg.get("event") != "message":
+                    continue
+                # Files expire before messages and publishers can supply arbitrary URLs.
+                attachment = msg.get("attachment") or {}
+                placeholder = f"You received a file: {attachment.get('name', 'attachment.txt')}"
+                if msg.get("message") == placeholder or (attachment and not msg.get("message")):
+                    msg["message"] = (
+                        "Changelog omitted: ntfy stored the diff as a temporary file. "
+                        "Check journalctl -u nixos-upgrade.service on the host at the time of this entry."
+                    )
+                yield msg
 
 
     def xml_escape(text):
-        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        text = re.sub(r"[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]", "\ufffd", text)
+        return html.escape(text, quote=False)
 
 
     def colorize_line(line):
@@ -87,11 +76,11 @@
             color = "#06b6d4"
         elif line.startswith("&lt;&lt;&lt;") or line.startswith("&gt;&gt;&gt;") or line.startswith("Closure size:"):
             color = "#9ca3af"
-        elif line.startswith("Version changes:") or line.startswith("Added packages:") or line.startswith("Removed packages:"):
-            return f'&lt;span style="font-weight:bold"&gt;{line}&lt;/span&gt;'
+        elif line.startswith(("Version changes:", "Added packages:", "Removed packages:", "Nightly updates:")):
+            return f'<span style="font-weight:bold">{line}</span>'
         else:
             return line
-        return f'&lt;span style="color:{color}"&gt;{line}&lt;/span&gt;'
+        return f'<span style="color:{color}">{line}</span>'
 
 
     def to_rfc3339(ts):
@@ -99,9 +88,9 @@
 
 
     def render_content(message):
-        escaped = xml_escape(message)
+        escaped = html.escape(message, quote=False)
         body = "\n".join(colorize_line(line) for line in escaped.split("\n"))
-        return f"&lt;pre style=\"font-family:monospace;font-size:13px\"&gt;{body}&lt;/pre&gt;"
+        return xml_escape(f'<pre style="font-family:monospace;font-size:13px">{body}</pre>')
 
 
     messages = sorted(fetch_messages(), key=lambda m: m.get("time", 0), reverse=True)
@@ -109,7 +98,7 @@
 
     entries = "\n".join(
         f"""  <entry>
-        <id>{xml_escape(m.get("id", ""))}</id>
+        <id>{FEED_URL}#{xml_escape(m["id"])}</id>
         <title>{xml_escape(m.get("title", "NixOS update"))}</title>
         <updated>{to_rfc3339(m.get("time", 0))}</updated>
         <content type="html">{render_content(m.get("message", ""))}</content>
@@ -119,10 +108,11 @@
 
     atom = f"""<?xml version="1.0" encoding="UTF-8"?>
     <feed xmlns="http://www.w3.org/2005/Atom">
-      <id>nixos-changelog-{FQDN}</id>
+      <id>{FEED_URL}</id>
       <title>NixOS Changelog</title>
+      <author><name>NixOS Changelog</name></author>
       <updated>{updated}</updated>
-      <link rel="self" href="https://changelog.{FQDN}/feed.atom"/>
+      <link rel="self" href="{FEED_URL}"/>
     {entries}
     </feed>"""
 
@@ -160,19 +150,17 @@ in {
   };
 
   config = lib.mkIf cfg.enable (lib.mkMerge [
-    {
-      systemd.services.nixos-changelog-notify = {
-        description = "Post NixOS upgrade changelog to ntfy";
-        after = ["nixos-upgrade.service"];
-        wantedBy = ["nixos-upgrade.service"];
-        path = [pkgs.nix];
-        serviceConfig = {
-          Type = "oneshot";
-          ExecStart = notifyScript;
-          RemainAfterExit = false;
-        };
+    (lib.mkIf config.system.autoUpgrade.enable {
+      environment.etc."nixos-changelog/nightlies.json".text = builtins.toJSON (
+        {wezterm = inputs.wezterm.packages.${system}.default.version;}
+        // lib.optionalAttrs useNeovimNightly {neovim = neovimNightly.version;}
+      );
+
+      systemd.services.nixos-upgrade.serviceConfig = {
+        ExecStartPre = ["-${notify} start"];
+        ExecStopPost = ["-${pkgs.coreutils}/bin/timeout 45s ${notify} report"];
       };
-    }
+    })
 
     (lib.mkIf cfg.atomFeed.enable {
       systemd = {
@@ -205,10 +193,7 @@ in {
         forceSSL = true;
         locations."/" = {
           root = cfg.atomFeed.feedDir;
-          extraConfig = ''
-            add_header Content-Type "application/atom+xml; charset=utf-8";
-            try_files /feed.atom =404;
-          '';
+          tryFiles = "/feed.atom =404";
         };
       };
     })

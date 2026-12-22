@@ -191,7 +191,7 @@ in {
         listen-http = ":2586";
         behind-proxy = true;
         cache-duration = "720h";
-        message-size-limit = "32K";
+        message-size-limit = toString (import ../../common/ntfy.nix).messageSizeLimit;
         # Private instance: deny by default, grant per topic. Users and tokens
         # come from environmentFile above.
         auth-default-access = "deny-all";
