@@ -169,6 +169,7 @@
       neovim-role = import ./tests/neovim-role.nix {host = self.nixosConfigurations.${host_slop};};
       neovim-treesitter = import ./tests/neovim-treesitter.nix {host = self.nixosConfigurations.${host_slop};};
       hermes-webapp = import ./tests/hermes-webapp.nix {inherit inputs;};
+      alloy-logs = import ./tests/alloy-logs.nix {host = self.nixosConfigurations.${host_nmd};};
       otel-collector = self.nixosConfigurations.${host_nmd}.config.system.build.opentelemetryCollectorConfig;
       hermes-state-init = import ./tests/hermes-state-init.nix {inherit inputs;};
       hermes-catalog = import ./tests/hermes-catalog.nix {inherit inputs;};

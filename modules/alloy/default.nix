@@ -7,6 +7,20 @@
 }: let
   cfg = config.roles.alloy;
   net = import ../../common/network.nix;
+  nginx = config.services.nginx;
+  logReaders = "alloy-nginx-logs";
+  logPaths = ["/var/log/{**/*.log,messages,syslog}"] ++ cfg.extraLogPaths;
+  exclusions = "/var/log/{audit/**,journal/**,private/**,**/auth.log,**/secure.log}";
+  fileTarget = path: ''{ __path__ = ${builtins.toJSON path}, __path_exclude__ = "${exclusions}" }'';
+  httpMethods = "GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS";
+  httpRecord = lib.concatStringsSep "|" [
+    "(?i)http/[0-9]"
+    "https?://"
+    "[?][^[:space:]]*="
+    ''\] "[^"]*" [0-9]{3} ''
+    ''\b(request|referrer|referer|authorization|cookie):''
+    ''\b(${httpMethods}) +/''
+  ];
 in {
   options.roles.alloy = {
     enable =
@@ -15,6 +29,11 @@ in {
         default = true;
       };
     withSyslogListener = lib.mkEnableOption "Whether to enable the alloy syslog listener (opens port) ";
+    extraLogPaths = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "/.+");
+      default = [];
+      description = "Absolute globs for additional text logs readable by Alloy and safe to send to Loki.";
+    };
     alloyPort = lib.mkOption {
       type = lib.types.port;
       default = 3030;
@@ -54,9 +73,18 @@ in {
         cfg.syslogPort # syslog listen port
       ];
 
+    # Default ACLs cover rotation without granting Alloy membership in the nginx group.
+    users.groups.${logReaders} = lib.mkIf nginx.enable {};
+    systemd.services.alloy.serviceConfig.SupplementaryGroups = lib.optional nginx.enable logReaders;
+    systemd.tmpfiles.rules = lib.optionals nginx.enable [
+      "d /var/log/nginx ${config.systemd.services.nginx.serviceConfig.LogsDirectoryMode} ${nginx.user} ${nginx.group} -"
+      "a+ /var/log/nginx - - - - g:${logReaders}:rx,d:g:${logReaders}:rx,d:o::---"
+      "a+ /var/log/nginx/*.log - - - - g:${logReaders}:r--"
+    ];
+
     environment.etc."alloy/config.alloy".text = ''
       local.file_match "local_files" {
-        path_targets = [{"__path__" = "/var/log/*.log"}]
+        path_targets = [${lib.concatMapStringsSep ", " fileTarget (lib.unique logPaths)}]
         sync_period = "5s"
       }
       loki.source.file "log_scrape" {
@@ -65,6 +93,35 @@ in {
         tail_from_end = true
       }
       loki.process "filter_logs" {
+        stage.static_labels {
+          values = { host = "${hostname}", job = "file" }
+        }
+        // Syslog and application logs can contain copies of HTTP requests.
+        stage.match {
+          selector = `{filename=~"(?i).*/(nginx/.*|[^/]*access[.]log)"}`
+          stage.static_labels { values = { summarize_http = "true" } }
+        }
+        stage.match {
+          selector = `{job="file"} |~ ${builtins.toJSON httpRecord}`
+          stage.static_labels { values = { summarize_http = "true" } }
+        }
+        stage.match {
+          selector = `{summarize_http="true"}`
+          stage.regex {
+            expression = `\] "(?:(?P<method>${httpMethods}) )?[^"]*" (?P<status>[0-9]{3}) (?P<bytes>[0-9]+)( |$)`
+          }
+          stage.regex {
+            expression = `(?i)\] "POST (?:/emby)?(?P<route>/Library/(?:Refresh|Media/Updated|(?:Movies|Series)/(?:Added|Updated)))/?[? ]`
+          }
+          stage.regex {
+            expression = `(?i)" "(?P<client>Radarr|Sonarr|Lidarr|Seerr|Jellyfin)(?:/[^"]*)?"$`
+          }
+          stage.replace {
+            expression = `(?s)^(.+)$`
+            replace = `method={{ or .method "-" }} status={{ or .status "-" }} bytes={{ or .bytes "-" }} route={{ or .route "other" }} client={{ or .client "other" }}`
+          }
+        }
+        stage.label_drop { values = ["summarize_http"] }
         stage.drop { source = ""
           expression  = ".*Connection closed by authenticating user root"
           drop_counter_reason = "noisy"
