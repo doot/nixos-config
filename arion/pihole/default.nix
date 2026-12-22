@@ -40,7 +40,8 @@ in {
           FULL_SYNC = "true";
           RUN_GRAVITY = "false";
           # RUN_GRAVITY = "true";
-          CRON = "0 * * * *";
+          TZ = common.tz;
+          CRON = "37 3-23/4 * * *";
         };
         env_file = [
           # Sets the following:
