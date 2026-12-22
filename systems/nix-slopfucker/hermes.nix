@@ -416,19 +416,7 @@ in {
       # ── THE Hermes config — single source of truth, defined once, here ────
       services.hermes-agent = {
         enable = true;
-        package = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.minimal.override ({uv2nix, ...}: {
-          # The Python wheel belongs to the agent workspace, not the launcher or the PM workspace.
-          uv2nix = lib.recursiveUpdate uv2nix {
-            lib.workspace.loadWorkspace = args: let
-              workspace = uv2nix.lib.workspace.loadWorkspace args;
-              patchAgent = _: prev:
-                lib.optionalAttrs (prev ? hermes-agent) {
-                  hermes-agent = prev.hermes-agent.overrideAttrs (import ./hermes-skill-snapshot.nix);
-                };
-            in
-              workspace // {mkPyprojectOverlay = opts: lib.composeExtensions (workspace.mkPyprojectOverlay opts) patchAgent;};
-          };
-        });
+        package = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.minimal;
         extraDependencyGroups = ["matrix" "matrix-e2ee" "otlp"];
 
         # CLI on the container PATH + HERMES_HOME exported, so the machinectl
