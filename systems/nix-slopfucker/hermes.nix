@@ -448,7 +448,17 @@ in {
         settings = {
           # Hand-bumped: managed installs refuse the config writes that would
           # otherwise advance this on update.
-          _config_version = 57;
+          _config_version = 61;
+
+          stt.enabled = false;
+          wake_word.enabled = false;
+          voice = {
+            # The engine selector has no off mode; auto can pick a paid live provider.
+            voice_chat_mode = "chained";
+            auto_tts = false;
+            client_direct = false;
+            streaming_stt = "off";
+          };
 
           model = {
             provider = "copilot";
@@ -538,7 +548,9 @@ in {
             session_token_auth.enabled = false;
           };
           agent = {
+            audio_input_mode = "text";
             clarify_timeout = 0;
+            disabled_toolsets = ["tts"];
             environment_hint = ''
               You are running inside a locked-down NixOS container: no nix daemon, no package managers, and network access restricted to the internet only (no local network).
               Prefer MCP tools over equivalent CLI commands in skills. Use Karakeep only to search and read bookmarks.
