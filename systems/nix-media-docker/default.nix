@@ -293,7 +293,17 @@ in {
 
   # Host specific settings for certain roles
   roles = {
-    alloy.withSyslogListener = true;
+    alloy = {
+      withSyslogListener = true;
+      nginxLogRoutes = lib.concatMap (path: [path "${path}/" "/emby${path}" "/emby${path}/"]) [
+        "/Library/Refresh"
+        "/Library/Media/Updated"
+        "/Library/Movies/Added"
+        "/Library/Movies/Updated"
+        "/Library/Series/Added"
+        "/Library/Series/Updated"
+      ];
+    };
 
     # Extra offsite backup for a small subset of data
     borg = {

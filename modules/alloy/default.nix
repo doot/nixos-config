@@ -7,21 +7,10 @@
 }: let
   cfg = config.roles.alloy;
   net = import ../../common/network.nix;
-  nginx = config.services.nginx;
-  logReaders = "alloy-nginx-logs";
   logPaths = ["/var/log/{**/*.log,messages,syslog}"] ++ cfg.extraLogPaths;
-  exclusions = "/var/log/{audit/**,journal/**,private/**,**/auth.log,**/secure.log}";
+  exclusions = "/**/{audit/**,journal/**,private/**,nginx/**,auth.log,secure.log,*access.log}";
   fileTarget = path: ''{ __path__ = ${builtins.toJSON path}, __path_exclude__ = "${exclusions}" }'';
-  httpMethods = "GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE|CONNECT";
-  httpField = name: ''(?i:(?:\b|_)(?:${name})["']?\s*[:=]\s*["']?)'';
-  methodField = httpField "(?:http|request)?(?:method|verb)";
-  httpRecord = lib.concatStringsSep "|" [
-    ''\] "[^"]*" [0-9]{3} ''
-    ''\b(${httpMethods})\s+(?:/|\*|https?://|\S+:\d)''
-    ''\b\S+\s+/\S*\s+HTTP/[0-9]''
-    ''${methodField}(?i:${httpMethods})\b''
-    (httpField "request(?:[._-]?(?:uri|url|path|target))?|referrer|referer|authorization|cookie")
-  ];
+  logMap = values: lib.concatMapStringsSep "\n" (value: "${value} ${value};") (lib.unique values);
 in {
   options.roles.alloy = {
     enable =
@@ -33,7 +22,12 @@ in {
     extraLogPaths = lib.mkOption {
       type = lib.types.listOf (lib.types.strMatching "/.+");
       default = [];
-      description = "Absolute globs for additional text logs readable by Alloy and safe to send to Loki.";
+      description = "Absolute globs for additional readable text logs. Gitleaks does not anonymize paths or addresses.";
+    };
+    nginxLogRoutes = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "/[a-zA-Z0-9/_-]+");
+      default = [];
+      description = "Public paths nginx may name in journal access records. Other paths are omitted.";
     };
     alloyPort = lib.mkOption {
       type = lib.types.port;
@@ -74,22 +68,30 @@ in {
         cfg.syslogPort # syslog listen port
       ];
 
-    # Default ACLs cover rotation without granting Alloy membership in the nginx group.
-    users.groups.${logReaders} = lib.mkIf nginx.enable {};
-    systemd.services.alloy.serviceConfig.SupplementaryGroups = lib.optional nginx.enable logReaders;
-    systemd.tmpfiles.rules = lib.optionals nginx.enable [
-      "d /var/log/nginx ${config.systemd.services.nginx.serviceConfig.LogsDirectoryMode} ${nginx.user} ${nginx.group} -"
-      "a+ /var/log/nginx - - - - g:${logReaders}:rx,d:g:${logReaders}:rx,d:o::---"
-      "a+ /var/log/nginx/*.log - - - - g:${logReaders}:r--"
-    ];
+    services.nginx.commonHttpConfig = lib.mkIf config.services.nginx.enable ''
+      map $request_method $journal_method {
+        default -;
+        ${logMap ["GET" "HEAD" "POST" "PUT" "PATCH" "DELETE" "OPTIONS" "TRACE" "CONNECT"]}
+      }
+      map $uri $journal_route {
+        default -;
+        ${logMap cfg.nginxLogRoutes}
+      }
+      log_format journal_access escape=json
+        '{"event":"nginx_access","vhost":"$server_name","method":"$journal_method",'
+        '"route":"$journal_route","status":"$status","bytes":$body_bytes_sent,"seconds":$request_time}';
+      # An explicit destination replaces nginx's implicit local access log.
+      access_log /var/log/nginx/access.log combined;
+      access_log syslog:server=unix:/run/systemd/journal/dev-log,nohostname,tag=nginx_access journal_access;
+    '';
 
     environment.etc."alloy/config.alloy".text = ''
-      local.file_match "local_files" {
-        path_targets = [${lib.concatMapStringsSep ", " fileTarget (lib.unique logPaths)}]
-        sync_period = "5s"
-      }
       loki.source.file "log_scrape" {
-        targets    = local.file_match.local_files.targets
+        targets = [${lib.concatMapStringsSep ", " fileTarget (lib.unique logPaths)}]
+        file_match {
+          enabled = true
+          sync_period = "5s"
+        }
         forward_to = [loki.process.filter_logs.receiver]
         tail_from_end = true
       }
@@ -97,46 +99,15 @@ in {
         stage.static_labels {
           values = { host = "${hostname}", job = "file" }
         }
-        // Syslog and application logs can contain copies of HTTP requests.
-        stage.match {
-          selector = `{filename=~"(?i).*/(nginx/.*|[^/]*access[.]log)"}`
-          stage.static_labels { values = { summarize_http = "true" } }
-        }
-        stage.match {
-          selector = `{job="file"} |~ ${builtins.toJSON httpRecord}`
-          stage.static_labels { values = { summarize_http = "true" } }
-        }
-        stage.match {
-          selector = `{summarize_http="true"}`
-          stage.regex {
-            expression = `(?:^|${methodField})(?P<method>${httpMethods})\b`
-          }
-          stage.regex {
-            expression = `${httpField "status(?:[._-]?code)?"}(?P<status>[0-9]{3})\b`
-          }
-          stage.regex {
-            expression = `\] "(?:(?P<method>${httpMethods}) )?[^"]*" (?P<status>[0-9]{3}) (?P<bytes>[0-9]+)( |$)`
-          }
-          stage.regex {
-            expression = `(?i)\] "POST (?:/emby)?(?P<route>/Library/(?:Refresh|Media/Updated|(?:Movies|Series)/(?:Added|Updated)))/?[? ]`
-          }
-          stage.regex {
-            expression = `(?i)" "(?P<client>Radarr|Sonarr|Lidarr|Seerr|Jellyfin)(?:/[^"]*)?"$`
-          }
-          stage.replace {
-            expression = `(?s)^(.+)$`
-            replace = `method={{ or .method "-" }} status={{ or .status "-" }} bytes={{ or .bytes "-" }} route={{ or .route "other" }} client={{ or .client "other" }}`
-          }
-        }
-        stage.label_drop { values = ["summarize_http"] }
-        stage.replace {
-          expression = `(?i)(https?://[^\s"<>]+|[^\s"<>?=]*\?[^\s"<>]+)`
-          replace = "[url]"
-        }
         stage.drop { source = ""
           expression  = ".*Connection closed by authenticating user root"
           drop_counter_reason = "noisy"
         }
+        forward_to = [loki.secretfilter.files.receiver]
+      }
+      loki.secretfilter "files" {
+        rate = 1.0
+        redact_percent = 100
         forward_to = [loki.write.grafana_loki.receiver]
       }
       loki.write "grafana_loki" {

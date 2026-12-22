@@ -2,35 +2,58 @@
   inherit (host) pkgs;
   inherit (pkgs) lib;
   testHost = host.extendModules {
-    modules = [{roles.alloy.extraLogPaths = lib.mkForce ["/srv/fixture/*.out"];}];
+    modules = [{roles.alloy.extraLogPaths = lib.mkForce ["/srv/fixture/*.{log,out}"];}];
   };
   inherit (testHost) config;
   parts = lib.splitString ''loki.write "grafana_loki"'' config.environment.etc."alloy/config.alloy".text;
-  pipeline = assert builtins.length parts == 2; builtins.head parts;
+  files = assert builtins.length parts == 2; builtins.head parts;
   fixture = pkgs.writeText "fixture.alloy" ''
-    ${lib.replaceStrings ["loki.write.grafana_loki.receiver"] ["loki.echo.test.receiver"] pipeline}
+    ${lib.replaceStrings ["loki.write.grafana_loki.receiver"] ["loki.echo.test.receiver"] files}
     loki.echo "test" {}
   '';
+  nginx = pkgs.writeText "nginx.conf" ''
+    pid nginx.pid;
+    error_log stderr;
+    events {}
+    http {
+      ${config.services.nginx.commonHttpConfig}
+      server {
+        listen unix:@root@/http.sock;
+        server_name fixture.invalid;
+        return 204;
+      }
+    }
+  '';
 in
-  pkgs.runCommand "alloy-file-logs" {nativeBuildInputs = [config.services.alloy.package];} ''
-    mkdir -p logs/nginx logs/app/sub extra
-    request='192.0.2.1 - - [01/Jan/2000:00:00:00 +0000] "POST /Library/Media/Updated?key=PRIVATE_MARKER HTTP/1.1" 204 0 "PRIVATE_MARKER" "Radarr/PRIVATE_MARKER"'
-    printf '%s\n' 'malformed PRIVATE_MARKER' "$request" > logs/nginx/access.log
-    echo 'unparsed PRIVATE_MARKER' > logs/nginx/error.log
-    printf '%s\n' 'Selected sync target /mnt/data' "$request" \
-      'method=GET path=/reset/PRIVATE_MARKER status=200' \
-      '{"method":"GET","path":"/profile/PRIVATE_MARKER","status":200}' \
-      'TRACE /reset/PRIVATE_MARKER' 'CONNECT PRIVATE_MARKER:443' \
-      'aUtHoRiZaTiOn: PRIVATE_MARKER' 'cOoKiE: PRIVATE_MARKER' \
-      'failed to delete /var/lib/foo/bar' \
-      'Started listener at https://localhost:8080' \
-      'Timeout for /store?key=PRIVATE_MARKER after 2s' > logs/app/sub/service.log
-    printf '%s\n' EXTRA_EVENT "$request" > extra/worker.out
-    echo "proxy: $request" > logs/syslog
-    echo 'nginx: request: "GET /?key=PRIVATE_MARKER"' > logs/messages
-    echo 'PRIVATE_MARKER' > logs/app/sub/auth.log
+  pkgs.runCommand "alloy-file-logs" {
+    nativeBuildInputs = [config.services.alloy.package config.services.nginx.package pkgs.curl pkgs.jq];
+  } ''
+    mkdir -p logs/{nginx,app/sub,audit,journal,private} extra
+    for excluded in logs/{audit,journal,private,nginx}/app.log logs/app/sub/{auth,secure,access}.log extra/secure.log; do
+      echo PRIVATE_MARKER > "$excluded"
+    done
+    echo NESTED_EVENT > logs/app/sub/service.log
+    echo EXTRA_EVENT > extra/worker.out
+    echo MESSAGES_EVENT > logs/messages
+    echo SYSLOG_EVENT > logs/syslog
+    # Alloy's synthetic generic-api-key fixture.
+    printf 'fixture token:%s !\n' Aa1Bb2Cc3Dd4Ee5Ff6Gg7Hh8Ii9Jj0Kk > logs/root.log
 
-    # Replay the fixtures without starting the journal, syslog listener or Loki writer.
+    # Use the real HTTP log format without writing to the host journal.
+    substitute ${nginx} nginx.conf \
+      --replace-fail '@root@' "$PWD" \
+      --replace-fail /var/log/nginx/access.log "$PWD/logs/nginx/access.log" \
+      --replace-fail syslog:server=unix:/run/systemd/journal/dev-log,nohostname,tag=nginx_access "$PWD/access.json"
+    nginx -p "$PWD/" -e stderr -c nginx.conf
+    trap 'nginx -p "$PWD/" -e stderr -c nginx.conf -s quit' EXIT
+    curl -fsS --unix-socket http.sock -A PRIVATE_MARKER -X POST 'http://localhost/Library/Media/Updated?key=PRIVATE_MARKER'
+    curl -fsS --unix-socket http.sock -X PROPFIND 'http://localhost/users/PRIVATE_MARKER'
+    nginx -p "$PWD/" -e stderr -c nginx.conf -s quit
+    trap - EXIT
+    grep -Fq PRIVATE_MARKER logs/nginx/access.log
+    jq -se 'length == 2 and all(.[]; .event == "nginx_access" and .vhost == "fixture.invalid" and .status == "204") and
+      .[0].method == "POST" and .[0].route == "/Library/Media/Updated" and .[1].method == "-" and .[1].route == "-"' access.json
+
     substitute ${fixture} test.alloy \
       --replace-fail /var/log "$PWD/logs" \
       --replace-fail /srv/fixture "$PWD/extra" \
@@ -43,21 +66,13 @@ in
     kill "$pid"
     wait "$pid"
     trap - EXIT
-    if grep -Eq 'PRIVATE_MARKER|summarize_http=|localhost:8080' actual; then
-      echo 'Private data or internal labels reached the collector output' >&2
+    if grep -Fq -e PRIVATE_MARKER -e Aa1Bb2Cc3Dd4 access.json actual; then
+      echo 'Restricted file, request or test secret reached the output' >&2
       exit 1
     fi
-    grep -F 'msg="received log entry"' actual
-    grep -Fq 'entry="Selected sync target /mnt/data"' actual
-    grep -Fq 'entry="failed to delete /var/lib/foo/bar"' actual
-    grep -Fq 'entry="Started listener at [url]"' actual
-    grep -Fq 'entry="Timeout for [url] after 2s"' actual
-    grep -Fq 'entry=EXTRA_EVENT' actual
-    test "$(grep -Fc 'msg="received log entry"' actual)" -eq 18
-    test "$(grep -Fc 'method=POST status=204 bytes=0 route=/Library/Media/Updated client=Radarr' actual)" -eq 4
-    test "$(grep -Fc 'method=GET status=200 bytes=- route=other client=other' actual)" -eq 2
-    grep -Fq 'method=TRACE status=- bytes=- route=other client=other' actual
-    grep -Fq 'method=CONNECT status=- bytes=- route=other client=other' actual
-    test "$(grep -Fc 'method=- status=- bytes=- route=other client=other' actual)" -eq 5
+    for event in NESTED_EVENT EXTRA_EVENT MESSAGES_EVENT SYSLOG_EVENT 'fixture token:REDACTED !'; do
+      grep -Fq "$event" actual
+    done
+    test "$(grep -Fc 'msg="received log entry"' actual)" -eq 5
     touch "$out"
   ''
