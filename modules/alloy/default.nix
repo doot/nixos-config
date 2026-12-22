@@ -8,7 +8,8 @@
   cfg = config.roles.alloy;
   net = import ../../common/network.nix;
   logPaths = ["/var/log/{**/*.log,messages,syslog}"] ++ cfg.extraLogPaths;
-  exclusions = "/**/{audit/**,journal/**,private/**,nginx/**,auth.log,secure.log,*access.log}";
+  sensitiveLogs = "*{access,auth,secure}{,.*,-*,_*}";
+  exclusions = "/**/{audit/**,journal/**,private/**,nginx/**,${sensitiveLogs}}";
   fileTarget = path: ''{ __path__ = ${builtins.toJSON path}, __path_exclude__ = "${exclusions}" }'';
   logMap = values: lib.concatMapStringsSep "\n" (value: "${value} ${value};") (lib.unique values);
 in {

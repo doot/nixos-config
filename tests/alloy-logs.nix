@@ -2,7 +2,7 @@
   inherit (host) pkgs;
   inherit (pkgs) lib;
   testHost = host.extendModules {
-    modules = [{roles.alloy.extraLogPaths = lib.mkForce ["/srv/fixture/*.{log,out}"];}];
+    modules = [{roles.alloy.extraLogPaths = lib.mkForce ["/srv/fixture/*"];}];
   };
   inherit (testHost) config;
   parts = lib.splitString ''loki.write "grafana_loki"'' config.environment.etc."alloy/config.alloy".text;
@@ -43,10 +43,12 @@ in
     nativeBuildInputs = [config.services.alloy.package config.services.nginx.package pkgs.curl pkgs.jq];
   } ''
     mkdir -p logs/{nginx,app/sub,audit,journal,private} extra
-    for excluded in logs/{audit,journal,private,nginx}/app.log logs/app/sub/{auth,secure,access}.log extra/secure.log; do
+    for excluded in logs/{audit,journal,private,nginx}/app.log \
+      logs/app/sub/{auth,secure,access,access-2026,proxy.access_2026}.log \
+      extra/{auth,secure,access,secure.log,auth.log.1,secure-20261222,access.log.1,ssl_access_log}; do
       echo PRIVATE_MARKER > "$excluded"
     done
-    echo NESTED_EVENT > logs/app/sub/service.log
+    echo NESTED_EVENT > logs/app/sub/accessibility.log
     echo EXTRA_EVENT > extra/worker.out
     echo MESSAGES_EVENT > logs/messages
     echo SYSLOG_EVENT > logs/syslog
