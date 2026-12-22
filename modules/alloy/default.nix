@@ -68,6 +68,7 @@ in {
         cfg.syslogPort # syslog listen port
       ];
 
+    lib.alloy.nginxJournalLog = "access_log syslog:server=unix:/run/systemd/journal/dev-log,nohostname,tag=nginx_access journal_access;";
     services.nginx.commonHttpConfig = lib.mkIf config.services.nginx.enable ''
       map $request_method $journal_method {
         default -;
@@ -82,7 +83,7 @@ in {
         '"route":"$journal_route","status":"$status","bytes":$body_bytes_sent,"seconds":$request_time}';
       # An explicit destination replaces nginx's implicit local access log.
       access_log /var/log/nginx/access.log combined;
-      access_log syslog:server=unix:/run/systemd/journal/dev-log,nohostname,tag=nginx_access journal_access;
+      ${config.lib.alloy.nginxJournalLog}
     '';
 
     environment.etc."alloy/config.alloy".text = ''

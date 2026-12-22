@@ -11,6 +11,8 @@
     ${lib.replaceStrings ["loki.write.grafana_loki.receiver"] ["loki.echo.test.receiver"] files}
     loki.echo "test" {}
   '';
+  inherit (config.services.nginx) virtualHosts;
+  redirect = virtualHosts.hermes-http;
   nginx = pkgs.writeText "nginx.conf" ''
     pid nginx.pid;
     error_log stderr;
@@ -20,6 +22,18 @@
       server {
         listen unix:@root@/http.sock;
         server_name fixture.invalid;
+        return 204;
+      }
+      server {
+        listen unix:@root@/http.sock;
+        server_name redirect.invalid;
+        ${redirect.extraConfig}
+        return ${redirect.locations."/".return};
+      }
+      server {
+        listen unix:@root@/http.sock;
+        server_name app.invalid;
+        ${virtualHosts.${redirect.serverName}.extraConfig}
         return 204;
       }
     }
@@ -42,17 +56,25 @@ in
     # Use the real HTTP log format without writing to the host journal.
     substitute ${nginx} nginx.conf \
       --replace-fail '@root@' "$PWD" \
-      --replace-fail /var/log/nginx/access.log "$PWD/logs/nginx/access.log" \
+      --replace-fail /var/log/nginx/ "$PWD/logs/nginx/" \
       --replace-fail syslog:server=unix:/run/systemd/journal/dev-log,nohostname,tag=nginx_access "$PWD/access.json"
     nginx -p "$PWD/" -e stderr -c nginx.conf
     trap 'nginx -p "$PWD/" -e stderr -c nginx.conf -s quit' EXIT
     curl -fsS --unix-socket http.sock -A PRIVATE_MARKER -X POST 'http://localhost/Library/Media/Updated?key=PRIVATE_MARKER'
     curl -fsS --unix-socket http.sock -X PROPFIND 'http://localhost/users/PRIVATE_MARKER'
+    for host in redirect.invalid app.invalid; do
+      curl -fsS --unix-socket http.sock -H "Host: $host" -o /dev/null 'http://localhost/api/ws?ticket=PRIVATE_MARKER'
+    done
     nginx -p "$PWD/" -e stderr -c nginx.conf -s quit
     trap - EXIT
     grep -Fq PRIVATE_MARKER logs/nginx/access.log
-    jq -se 'length == 2 and all(.[]; .event == "nginx_access" and .vhost == "fixture.invalid" and .status == "204") and
-      .[0].method == "POST" and .[0].route == "/Library/Media/Updated" and .[1].method == "-" and .[1].route == "-"' access.json
+    test "$(grep -Fc 'GET /api/ws ' logs/nginx/hermes-webapp.access.log)" -eq 2
+    jq -se 'all(.[]; .event == "nginx_access") and map([.vhost, .method, .route, .status]) == [
+      ["fixture.invalid", "POST", "/Library/Media/Updated", "204"],
+      ["fixture.invalid", "-", "-", "204"],
+      ["redirect.invalid", "GET", "-", "308"],
+      ["app.invalid", "GET", "-", "204"]
+    ]' access.json
 
     substitute ${fixture} test.alloy \
       --replace-fail /var/log "$PWD/logs" \
@@ -66,7 +88,7 @@ in
     kill "$pid"
     wait "$pid"
     trap - EXIT
-    if grep -Fq -e PRIVATE_MARKER -e Aa1Bb2Cc3Dd4 access.json actual; then
+    if grep -Fq -e PRIVATE_MARKER -e Aa1Bb2Cc3Dd4 access.json actual logs/nginx/hermes-webapp.access.log; then
       echo 'Restricted file, request or test secret reached the output' >&2
       exit 1
     fi
