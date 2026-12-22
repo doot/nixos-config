@@ -174,7 +174,7 @@
       hermes-state-init = import ./tests/hermes-state-init.nix {inherit inputs;};
       hermes-catalog = import ./tests/hermes-catalog.nix {inherit inputs;};
       hermes-lcm = import ./tests/hermes-lcm.nix {host = self.nixosConfigurations.${host_slop};};
-      hermes-skill-snapshot = import ./tests/hermes-skill-snapshot.nix {inherit hermes-agent;};
+      hermes-skill-snapshot = import ./tests/hermes-skill-snapshot.nix {inherit inputs;};
       hermes-firewall = (import ./tests/hermes-firewall.nix {inherit inputs;}).check;
       karakeep-mcp = import ./tests/karakeep-mcp.nix {host = self.nixosConfigurations.${host_slop};};
     };
