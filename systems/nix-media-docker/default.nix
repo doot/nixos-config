@@ -260,7 +260,20 @@ in {
     };
 
     jellyfin = {
-      package = pkgs.unstable-small.jellyfin;
+      # Jellyfin #16228 keeps sidecar edits from refreshing the whole movie library.
+      package = pkgs.unstable-small.jellyfin.overrideAttrs (old: {
+        src = pkgs.applyPatches {
+          inherit (old) src;
+          patchFlags = ["-p1" "--forward" "--fuzz=0"];
+          patches = [
+            (pkgs.fetchpatch {
+              name = "jellyfin-16228.patch";
+              url = "https://github.com/jellyfin/jellyfin/commit/7ea2828de337a4a6be1afe8bc62e7bf15aa2aec0.diff";
+              hash = "sha256-pvxONU6YHrnPYCI3QJPb6BriYilWuwLz/1c1Vx717GI=";
+            })
+          ];
+        };
+      });
       enable = true;
       cacheDir = "/plex/jellyfin/cache";
       # metadata dir is manually configured to "/plex/jellyfin/metadata", but cannot be configured in the service.
