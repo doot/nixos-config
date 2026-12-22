@@ -12,14 +12,15 @@
   logPaths = ["/var/log/{**/*.log,messages,syslog}"] ++ cfg.extraLogPaths;
   exclusions = "/var/log/{audit/**,journal/**,private/**,**/auth.log,**/secure.log}";
   fileTarget = path: ''{ __path__ = ${builtins.toJSON path}, __path_exclude__ = "${exclusions}" }'';
-  httpMethods = "GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS";
+  httpMethods = "GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE|CONNECT";
+  httpField = name: ''(?i:(?:\b|_)(?:${name})["']?\s*[:=]\s*["']?)'';
+  methodField = httpField "(?:http|request)?(?:method|verb)";
   httpRecord = lib.concatStringsSep "|" [
-    "(?i)http/[0-9]"
-    "https?://"
-    "[?][^[:space:]]*="
     ''\] "[^"]*" [0-9]{3} ''
-    ''\b(request|referrer|referer|authorization|cookie):''
-    ''\b(${httpMethods}) +/''
+    ''\b(${httpMethods})\s+(?:/|\*|https?://|\S+:\d)''
+    ''\b\S+\s+/\S*\s+HTTP/[0-9]''
+    ''${methodField}(?i:${httpMethods})\b''
+    (httpField "request(?:[._-]?(?:uri|url|path|target))?|referrer|referer|authorization|cookie")
   ];
 in {
   options.roles.alloy = {
@@ -108,6 +109,12 @@ in {
         stage.match {
           selector = `{summarize_http="true"}`
           stage.regex {
+            expression = `(?:^|${methodField})(?P<method>${httpMethods})\b`
+          }
+          stage.regex {
+            expression = `${httpField "status(?:[._-]?code)?"}(?P<status>[0-9]{3})\b`
+          }
+          stage.regex {
             expression = `\] "(?:(?P<method>${httpMethods}) )?[^"]*" (?P<status>[0-9]{3}) (?P<bytes>[0-9]+)( |$)`
           }
           stage.regex {
@@ -122,6 +129,10 @@ in {
           }
         }
         stage.label_drop { values = ["summarize_http"] }
+        stage.replace {
+          expression = `(?i)(https?://[^\s"<>]+|[^\s"<>?=]*\?[^\s"<>]+)`
+          replace = "[url]"
+        }
         stage.drop { source = ""
           expression  = ".*Connection closed by authenticating user root"
           drop_counter_reason = "noisy"
