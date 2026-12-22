@@ -6,12 +6,31 @@
   ...
 }: let
   cfg = config.roles.alloy;
+  inherit (config.services) nginx;
   net = import ../../common/network.nix;
   logPaths = ["/var/log/{**/*.log,messages,syslog}"] ++ cfg.extraLogPaths;
   sensitiveLogs = "*{access,auth,secure}{,.*,-*,_*}";
   exclusions = "/**/{audit/**,journal/**,private/**,nginx/**,${sensitiveLogs}}";
   fileTarget = path: ''{ __path__ = ${builtins.toJSON path}, __path_exclude__ = "${exclusions}" }'';
-  logMap = values: lib.concatMapStringsSep "\n" (value: "${value} ${value};") (lib.unique values);
+  accessNamespace = "nginx-access";
+  accessJournal = "systemd-journald@${accessNamespace}";
+  socketDir = "/run/systemd/journal.${accessNamespace}";
+  accessConfig = "systemd/journald@${accessNamespace}.conf";
+  journalSource = {
+    name,
+    pathEnv ? null,
+  }: ''
+    loki.source.journal "${name}" {
+      ${lib.optionalString (pathEnv != null) ''path = sys.env("${pathEnv}")''}
+      max_age       = "12h0m0s"
+      relabel_rules = discovery.relabel.journal.rules
+      forward_to    = [loki.secretfilter.logs.receiver]
+      labels        = {
+        host = "${hostname}",
+        job  = "systemd-journal",
+      }
+    }
+  '';
 in {
   options.roles.alloy = {
     enable =
@@ -24,11 +43,6 @@ in {
       type = lib.types.listOf (lib.types.strMatching "/.+");
       default = [];
       description = "Absolute globs for additional readable text logs. Gitleaks does not anonymize paths or addresses.";
-    };
-    nginxLogRoutes = lib.mkOption {
-      type = lib.types.listOf (lib.types.strMatching "/[a-zA-Z0-9/_-]+");
-      default = [];
-      description = "Public paths nginx may name in journal access records. Other paths are omitted.";
     };
     alloyPort = lib.mkOption {
       type = lib.types.port;
@@ -69,19 +83,46 @@ in {
         cfg.syslogPort # syslog listen port
       ];
 
-    lib.alloy.nginxJournalLog = "access_log syslog:server=unix:/run/systemd/journal/dev-log,nohostname,tag=nginx_access journal_access;";
-    services.nginx.commonHttpConfig = lib.mkIf config.services.nginx.enable ''
-      map $request_method $journal_method {
-        default -;
-        ${logMap ["GET" "HEAD" "POST" "PUT" "PATCH" "DELETE" "OPTIONS" "TRACE" "CONNECT"]}
-      }
-      map $uri $journal_route {
-        default -;
-        ${logMap cfg.nginxLogRoutes}
-      }
+    # Per-unit zero limits fall back to the default journal's rate limit.
+    environment.etc.${accessConfig} = lib.mkIf nginx.enable {
+      text = ''
+        [Journal]
+        Storage=persistent
+        RateLimitIntervalSec=0
+      '';
+    };
+    systemd = lib.mkIf nginx.enable {
+      # Otherwise RuntimeDirectory recursively changes the socket group to systemd-journal.
+      tmpfiles.rules = ["d ${socketDir} 0755 root systemd-journal -"];
+      sockets.${accessJournal} = {
+        overrideStrategy = "asDropin";
+        socketConfig = {
+          SocketGroup = nginx.group;
+          SocketMode = "0620";
+        };
+      };
+      services = {
+        ${accessJournal} = {
+          overrideStrategy = "asDropin";
+          restartTriggers = [config.environment.etc.${accessConfig}.source];
+        };
+        nginx = {
+          wants = ["${accessJournal}.socket"];
+          after = ["${accessJournal}.socket"];
+        };
+        alloy = {
+          wants = ["${accessJournal}.service"];
+          after = ["${accessJournal}.service"];
+          environment.NGINX_ACCESS_JOURNAL = "/var/log/journal/%m.${accessNamespace}";
+        };
+      };
+    };
+
+    lib.alloy.nginxJournalLog = "access_log syslog:server=unix:${socketDir}/dev-log,nohostname,tag=nginx_access journal_access;";
+    services.nginx.commonHttpConfig = lib.mkIf nginx.enable ''
       log_format journal_access escape=json
-        '{"event":"nginx_access","vhost":"$server_name","method":"$journal_method",'
-        '"route":"$journal_route","status":"$status","bytes":$body_bytes_sent,"seconds":$request_time}';
+        '{"event":"nginx_access","vhost":"$server_name","method":"$request_method",'
+        '"path":"$uri","status":"$status","bytes":$body_bytes_sent,"seconds":$request_time}';
       # An explicit destination replaces nginx's implicit local access log.
       access_log /var/log/nginx/access.log combined;
       ${config.lib.alloy.nginxJournalLog}
@@ -105,9 +146,9 @@ in {
           expression  = ".*Connection closed by authenticating user root"
           drop_counter_reason = "noisy"
         }
-        forward_to = [loki.secretfilter.files.receiver]
+        forward_to = [loki.secretfilter.logs.receiver]
       }
-      loki.secretfilter "files" {
+      loki.secretfilter "logs" {
         rate = 1.0
         redact_percent = 100
         forward_to = [loki.write.grafana_loki.receiver]
@@ -126,17 +167,17 @@ in {
           source_labels = ["__journal__systemd_unit"]
           target_label  = "unit"
         }
-      }
-
-      loki.source.journal "journal" {
-        max_age       = "12h0m0s"
-        relabel_rules = discovery.relabel.journal.rules
-        forward_to    = [loki.write.grafana_loki.receiver]
-        labels        = {
-          host = "${hostname}",
-          job  = "systemd-journal",
+        rule {
+          source_labels = ["__journal__namespace"]
+          target_label  = "namespace"
         }
       }
+
+      ${journalSource {name = "journal";}}
+      ${lib.optionalString nginx.enable (journalSource {
+        name = "nginx_access";
+        pathEnv = "NGINX_ACCESS_JOURNAL";
+      })}
 
       ${lib.optionalString cfg.withSyslogListener ''
         // rsyslog
@@ -157,7 +198,7 @@ in {
             }
           }
 
-          forward_to = [loki.write.grafana_loki.receiver]
+          forward_to = [loki.secretfilter.logs.receiver]
           relabel_rules = loki.relabel.syslog.rules
         }
       ''}
