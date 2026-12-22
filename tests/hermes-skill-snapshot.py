@@ -1,24 +1,40 @@
 """Exercise the patched snapshot module without loading the Hermes gateway."""
 
 import errno
+import json
 import os
 import shutil
 import stat
 import sys
 import tempfile
 import unittest
+from contextlib import nullcontext
+from contextvars import ContextVar
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 module = Path(sys.argv.pop(1)).resolve(strict=True)
-sys.path.extend([str(module.parent), os.environ["src"]])
-# Only external SKILL.md writes need utils, which imports a third-party YAML parser.
-with patch.dict(sys.modules, utils=SimpleNamespace(atomic_write_bytes=None)):
-    import skill_manager_batch as batch
+sys.path.append(os.environ["src"])
+import tools
 
-if not module.samefile(batch.__file__):
-    raise RuntimeError(f"Expected {module}, imported {batch.__file__}")
+# Load the patched modules first, without pulling in gateway and catalog dependencies.
+tools.__path__.insert(0, str(module.parent))
+from tools import skill_snapshot
+
+catalog = SimpleNamespace(MARKER=".marker", lock_path=lambda: None, refuse=lambda *args, **kwargs: None)
+with patch.dict(
+    sys.modules,
+    {
+        "hermes_cli.skill_catalog": SimpleNamespace(provenance=catalog),
+        "tools.skill_usage": SimpleNamespace(skill_file_lock=lambda path: nullcontext()),
+        "utils": SimpleNamespace(atomic_write_bytes=None),
+    },
+):
+    from tools import skill_manager_batch as batch
+
+if not module.samefile(batch.__file__) or not module.with_name("skill_snapshot.py").samefile(skill_snapshot.__file__):
+    raise RuntimeError("Expected the patched batch and snapshot modules")
 
 
 class SkillSnapshots(unittest.TestCase):
@@ -48,12 +64,12 @@ class SkillSnapshots(unittest.TestCase):
         self._inherit_setgid()
         denied = PermissionError(errno.EPERM, "setgid chmod denied")
         with patch.object(os, "chmod", side_effect=denied) as chmod:
-            batch._copy_skill_tree(self.skill, self.scratch / "match")
+            skill_snapshot.copytree(self.skill, self.scratch / "match", symlinks=True)
             chmod.assert_called_once()
 
         self.skill.chmod(0o500)
         with patch.object(os, "chmod", side_effect=denied), self.assertRaises(PermissionError) as error:
-            batch._copy_skill_tree(self.skill, self.scratch / "mismatch")
+            skill_snapshot.copytree(self.skill, self.scratch / "mismatch", symlinks=True)
         self.assertIs(error.exception, denied)
 
     def test_default_acl_on_either_parent(self) -> None:
@@ -65,33 +81,84 @@ class SkillSnapshots(unittest.TestCase):
             for parent in (src.parent, dst.parent):
                 with self.subTest(restoring=restoring, parent=parent), patch.object(shutil, "copytree") as copy:
                     listxattr.side_effect = lambda path, acl=parent, **kw: ["system.posix_acl_default"] if path == acl else []
-                    batch._copy_skill_tree(src, dst, restoring=restoring)
+                    skill_snapshot.copytree(src, dst, symlinks=True)
                     copy.assert_called_once_with(src, dst, symlinks=True)
 
+    def _fail_second_op(self) -> dict:
+        def apply(op, **kwargs):
+            if op["action"] == "patch":
+                (self.skill / "SKILL.md").write_text("edited")
+                return json.dumps({"success": True})
+            return json.dumps({"success": False, "error": "missing file"})
+
+        manager = SimpleNamespace(
+            _skill_gate_bypass=ContextVar("bypass", default=True),
+            _skill_mutation_locks=lambda names: nullcontext(),
+            _find_skill=lambda name: {"path": self.skill},
+            _skill_manage_from=apply,
+            _validate_category=None,
+        )
+        ops = [
+            {"action": "patch", "name": "skill", "content": "edited"},
+            {"action": "remove_file", "name": "skill", "file_path": "references/missing"},
+        ]
+        with (
+            patch.dict(sys.modules, {"tools.skill_manager_tool": manager, "tools.registry": SimpleNamespace(tool_error=None)}),
+            patch("tools.skill_manager_guards._background_review_preflight", return_value=None),
+            patch.object(tempfile, "tempdir", str(self.scratch)),
+        ):
+            result = json.loads(batch._skill_manage_batch(ops))
+        self.assertEqual(result["failed_index"], 1)
+        self.assertEqual(result["completed_before_failure"], 1)
+        self.assertEqual(list(self.skill.parent.iterdir()), [self.skill])
+        return result
+
+    def test_batch_rollback(self) -> None:
+        """Both copies must tolerate redundant setgid chmod without losing the original skill."""
+        self._inherit_setgid()
+        (self.skill / "SKILL.md").write_text("original")
+        chmod = os.chmod
+        denied = []
+
+        def restrict(path, mode, **kwargs):
+            if Path(path).is_dir():
+                denied.append(path)
+                raise PermissionError(errno.EPERM, "setgid chmod denied")
+            chmod(path, mode, **kwargs)
+
+        with patch.object(os, "chmod", restrict):
+            result = self._fail_second_op()
+        self.assertEqual(len(denied), 2)
+        self.assertIn("rolled back", result["error"])
+        self.assertEqual((self.skill / "SKILL.md").read_text(), "original")
+        self.assertEqual(list(self.scratch.iterdir()), [])
+
     def test_read_only_partial_restore(self) -> None:
-        """A failed restore must put the edited skill back and preserve the snapshot."""
-        snap = self.scratch / "skill"
-        assets = snap / "assets"
-        assets.mkdir(parents=True)
+        """A failed restore must leave the edited skill and a usable recovery snapshot."""
+        assets = self.skill / "assets"
+        assets.mkdir()
         (assets / "data").write_text("original")
         assets.chmod(0o555)
-        (self.skill / "SKILL.md").write_text("edited")
-        full = OSError(errno.ENOSPC, "disk full")
+        (self.skill / "SKILL.md").write_text("original")
+        copy = skill_snapshot.copytree
 
-        def partial_restore(source: Path, target: Path, *, restoring: bool) -> None:
-            self.assertTrue(restoring)
+        def partial_restore(source: Path, target: Path, *, symlinks: bool) -> Path:
+            if source == self.skill:
+                return copy(source, target, symlinks=symlinks)
             copied = target / "assets"
             shutil.copytree(source / "assets", copied)
             self.assertFalse(os.access(copied, os.W_OK))
             self.assertEqual((copied / "data").read_text(), "original")
-            raise full
+            raise OSError(errno.ENOSPC, "disk full")
 
-        with patch.object(batch, "_copy_skill_tree", partial_restore), self.assertRaises(OSError) as error:
-            batch._restore_snapshot(self.skill, snap, self.skill)
-        self.assertIs(error.exception, full)
+        with patch.object(skill_snapshot, "copytree", partial_restore):
+            result = self._fail_second_op()
+        self.assertIn("ROLLBACK FAILED", result["error"])
+        self.assertIn("disk full", result["error"])
         self.assertEqual((self.skill / "SKILL.md").read_text(), "edited")
-        self.assertEqual((assets / "data").read_text(), "original")
-        self.assertEqual(list(self.skill.parent.iterdir()), [self.skill])
+        (holder,) = self.scratch.iterdir()
+        self.assertEqual((holder / "skill/SKILL.md").read_text(), "original")
+        self.assertEqual((holder / "skill/assets/data").read_text(), "original")
 
 
 unittest.main(verbosity=2)
