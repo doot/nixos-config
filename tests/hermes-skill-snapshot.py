@@ -48,13 +48,14 @@ class SkillSnapshots(unittest.TestCase):
         self.skill.mkdir(mode=0o700, parents=True)
         self.scratch.mkdir()
 
-    def _inherit_setgid(self) -> Mock:
+    def _inherit_setgid(self, *, plain_parent: Path | None = None) -> Mock:
         # Nix builders can prohibit setgid and lack extended attribute support.
         lstat = Path.lstat
 
         def inherited(path: Path) -> SimpleNamespace:
             info = lstat(path)
-            return SimpleNamespace(st_mode=info.st_mode | stat.S_ISGID, st_uid=info.st_uid, st_gid=info.st_gid, st_mtime_ns=info.st_mtime_ns)
+            mode = info.st_mode & ~stat.S_ISGID if path == plain_parent else info.st_mode | stat.S_ISGID
+            return SimpleNamespace(st_mode=mode, st_uid=info.st_uid, st_gid=info.st_gid, st_mtime_ns=info.st_mtime_ns)
 
         self.enterContext(patch.object(Path, "lstat", inherited))
         return self.enterContext(patch.object(os, "listxattr", return_value=[]))
@@ -71,6 +72,17 @@ class SkillSnapshots(unittest.TestCase):
         with patch.object(os, "chmod", side_effect=denied), self.assertRaises(PermissionError) as error:
             skill_snapshot.copytree(self.skill, self.scratch / "mismatch", symlinks=True)
         self.assertIs(error.exception, denied)
+
+    def test_restore_from_plain_scratch_parent(self) -> None:
+        """Staging inherits the live group's setgid bit regardless of the snapshot parent."""
+        self._inherit_setgid(plain_parent=self.scratch)
+        snap = self.scratch / "snapshot"
+        snap.mkdir(mode=0o700)
+        staged = self.skill.parent / "staged"
+        with patch.object(os, "chmod", side_effect=PermissionError(errno.EPERM, "setgid chmod denied")) as chmod:
+            skill_snapshot.copytree(snap, staged, symlinks=True)
+            chmod.assert_called_once()
+        self.assertEqual(staged.lstat().st_mode, snap.lstat().st_mode)
 
     def test_default_acl_on_either_parent(self) -> None:
         """Different inheritance rules require the standard copier."""
