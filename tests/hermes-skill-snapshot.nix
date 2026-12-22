@@ -26,8 +26,31 @@ in
       mkdir -p "$HERMES_HOME" "$HERMES_BUNDLED_PLUGINS"
       printf 'nixos' > "$HERMES_HOME/.managed"
       printf '%s\n' '${rule} - - - -' | systemd-tmpfiles --root="$PWD" --create -
+      # Nix builders cannot set real setgid bits or create foreign-owned files.
+      ${lib.getExe pkgs.fakeroot} ${pkgs.bash}/bin/bash -eu <<'SH'
+      cd "$HERMES_HOME/skills"
+      mkdir -p devops/legacy/assets
+      chmod 2770 devops
+      chmod 2755 devops/legacy/assets
+      touch devops/legacy/SKILL.md
+      mkdir -m2770 "$HOME/workspace"
+      ln -s "$HOME/workspace" devops/legacy/link
+      for entry in devops/legacy/SKILL.md devops/legacy/assets; do
+        chown 1 "$entry"
+        if ${migrate}; then
+          echo "Migration accepted foreign ownership of $entry" >&2
+          exit 1
+        fi
+        test "$(stat -c %a devops)" = 2770
+        chown "$UID" "$entry"
+      done
+      test "$(stat -c %a devops/legacy/assets)" = 2755
       ${migrate}
+      ${migrate}
+      test "$(stat -c %a devops)" = 770
+      test "$(stat -c %a devops/legacy/assets)" = 755
+      test "$(stat -c %a "$HOME/workspace")" = 2770
+      SH
       python -BP ${./hermes-skill-snapshot.py}
-      ${migrate}
       install -m644 /dev/null "$out"
     ''
