@@ -103,6 +103,7 @@ in {
       unixSocket = socket;
       allowAddresses = network.localClientCidrs;
       replaceForwardedHeaders = true;
+      extraLocations."/api/audio/".return = "403";
       extraConfig = ''
         if ($host != ${hostname}) { return 444; }
         if ($hermes_webapp_origin_allowed = 0) { return 403; }
@@ -114,6 +115,7 @@ in {
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
         client_max_body_size 32M;
+        add_header Permissions-Policy "microphone=()" always;
         add_header Referrer-Policy "no-referrer" always;
         add_header Strict-Transport-Security "max-age=31536000" always;
       '';

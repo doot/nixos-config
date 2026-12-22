@@ -235,7 +235,7 @@ with (ROOT / "process.log").open("w") as log:
         assert status == 401, f"Independent password gate missing: anonymous request returned {status}"
         assert _request(headers={"Authorization": "Basic " + base64.b64encode(b"admin:wrong").decode()})[0] == 401
         assert _request(headers={"Authorization": BASIC}, source="127.0.0.2")[0] == 403, "Password must not bypass the client ACL"
-        status, _, body = _request(
+        status, headers, body = _request(
             headers={
                 "Authorization": BASIC,
                 "Proxy-Authorization": "dummy-proxy-secret",
@@ -244,6 +244,7 @@ with (ROOT / "process.log").open("w") as log:
             }
         )
         assert status == 200, status
+        assert headers.get("Permissions-Policy") == "microphone=()"
         forwarded = {name.lower(): value for name, value in json.loads(body).items()}
         assert "authorization" not in forwarded and "proxy-authorization" not in forwarded, forwarded
         assert forwarded["cookie"] == "dummy_app_cookie=fixture"
@@ -260,6 +261,10 @@ with (ROOT / "process.log").open("w") as log:
             "Sec-WebSocket-Key": base64.b64encode(bytes(range(16))).decode(),
         }
         assert _request("/api/ws?ticket=DUMMY_QUERY_MARKER", ws_headers)[0] == 101
+        for path in ("/api/audio/voice-live/session", "/api/audio/transcribe", "/api/audio/speak"):
+            assert _request(path, {"Authorization": BASIC}, method="POST", body=b"{}")[0] == 403, path
+        for path in ("/api/audio/transcribe-stream", "/api/audio/speak-stream"):
+            assert _request(path, ws_headers)[0] == 403, path
         assert _request("/api/ws", {name: value for name, value in ws_headers.items() if name != "Authorization"})[0] == 401
         assert _request("/api/ws", {**ws_headers, "Origin": "https://evil.example"})[0] == 403
         assert _request("/?ticket=DUMMY_QUERY_MARKER", tls=False)[0] == 308
