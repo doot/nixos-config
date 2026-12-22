@@ -140,7 +140,6 @@ in {
       bat
       cmake
       delta
-      inputs.devenv.packages.${pkgs.stdenv.hostPlatform.system}.devenv
       eza
       fd
       file
@@ -208,6 +207,10 @@ in {
 
   programs = {
     git.enable = true;
+    devenv = {
+      enable = true;
+      package = inputs.devenv.packages.${pkgs.stdenv.hostPlatform.system}.devenv;
+    };
     direnv.enable = true;
 
     # Let root's nixos-rebuild fetch the private priv overlay from Forgejo over
