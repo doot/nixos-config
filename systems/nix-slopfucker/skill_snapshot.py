@@ -70,7 +70,10 @@ def copytree(src: Path, dst: Path, *, symlinks: bool) -> Path:
         raise NotADirectoryError(src)
     # A category-qualified name may introduce missing directories under the snapshot root.
     parent = next(p for p in dst.parents if p.is_dir()).resolve(strict=True)
-    info = parent.lstat()
+    # The live tree can be either end of the copy; CLI scratch need not inherit setgid.
+    info = src.parent.lstat()
+    if not info.st_mode & stat.S_ISGID:
+        info = parent.lstat()
     if (
         info.st_mode & stat.S_ISGID
         and all("system.posix_acl_default" not in os.listxattr(p, follow_symlinks=False) for p in (src.parent, parent))

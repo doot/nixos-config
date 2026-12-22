@@ -84,6 +84,22 @@ class SkillSnapshots(unittest.TestCase):
             chmod.assert_called_once()
         self.assertEqual(staged.lstat().st_mode, snap.lstat().st_mode)
 
+    def test_plain_scratch_preserves_ownership_checks(self) -> None:
+        """An unrestricted CLI must not snapshot a file it cannot restore with the same owner."""
+        child = self.skill / "SKILL.md"
+        child.write_text("original")
+        self._inherit_setgid(plain_parent=self.scratch)
+        lstat = Path.lstat
+
+        def foreign_owner(path: Path) -> SimpleNamespace:
+            info = lstat(path)
+            if path == child:
+                info.st_uid += 1
+            return info
+
+        with patch.object(Path, "lstat", foreign_owner), self.assertRaisesRegex(OSError, "Cannot preserve owner and group"):
+            skill_snapshot.copytree(self.skill, self.scratch / "snapshot", symlinks=True)
+
     def test_default_acl_on_either_parent(self) -> None:
         """Different inheritance rules require the standard copier."""
         listxattr = self._inherit_setgid()
