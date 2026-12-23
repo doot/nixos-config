@@ -13,6 +13,7 @@
   };
   inherit (testHost) config;
   inherit (config.roles.alloy) lokiHost lokiPort syslogPort;
+  inherit (config.systemd.services.nginx) serviceConfig;
   fixture = pkgs.writeText "fixture.alloy" ''
     ${config.environment.etc."alloy/config.alloy".text}
     loki.source.api "test" {
@@ -53,8 +54,8 @@
     }
   '';
 in
-  assert lib.hasInfix "\nRateLimitIntervalSec=0\n" config.environment.etc."systemd/journald@nginx-access.conf".text;
-  assert config.systemd.services.alloy.environment.NGINX_ACCESS_JOURNAL == "/var/log/journal/%m.nginx-access";
+  assert serviceConfig.LogRateLimitIntervalSec == "1s";
+  assert serviceConfig.LogRateLimitBurst == 10000;
     pkgs.runCommand "alloy-file-logs" {
       nativeBuildInputs = [config.services.alloy.package config.services.nginx.package pkgs.curl pkgs.jq];
     } ''
@@ -76,7 +77,7 @@ in
       substitute ${nginx} nginx.conf \
         --replace-fail '@root@' "$PWD" \
         --replace-fail /var/log/nginx/ "$PWD/logs/nginx/" \
-        --replace-fail syslog:server=unix:/run/systemd/journal.nginx-access/dev-log,nohostname,tag=nginx_access "$PWD/access.json"
+        --replace-fail syslog:server=unix:/run/systemd/journal/dev-log,nohostname,tag=nginx_access "$PWD/access.json"
       nginx -p "$PWD/" -e stderr -c nginx.conf
       trap 'nginx -p "$PWD/" -e stderr -c nginx.conf -s quit' EXIT
       curl -fsS --unix-socket http.sock -A PRIVATE_MARKER -e 'http://localhost/PRIVATE_MARKER' \
@@ -97,16 +98,17 @@ in
         ["app.invalid", "GET", "/api/ws", "204"]
       ]' access.json
 
-      export TEST_JOURNAL="$PWD/system" NGINX_ACCESS_JOURNAL="$PWD/access"
-      for stream in system access; do
-        mkdir "$stream"
-        {
-          echo "__REALTIME_TIMESTAMP=$(date +%s%6N)"
-          echo _BOOT_ID=12345678123456781234567812345678
-          if [ "$stream" = access ]; then echo _NAMESPACE=nginx-access; fi
-          printf 'MESSAGE=%s token:%s !\n\n' "$stream" "$sample"
-        } | ${config.systemd.package}/lib/systemd/systemd-journal-remote --split-mode=none --output="$PWD/$stream/system.journal" -
-      done
+      export TEST_JOURNAL="$PWD/journal"
+      mkdir "$TEST_JOURNAL"
+      {
+        printf 'journal token:%s !\n' "$sample"
+        cat access.json
+      } | while IFS= read -r entry; do
+        echo "__REALTIME_TIMESTAMP=$(date +%s%6N)"
+        echo _BOOT_ID=12345678123456781234567812345678
+        echo _SYSTEMD_UNIT=nginx.service
+        printf 'MESSAGE=%s\n\n' "$entry"
+      done | ${config.systemd.package}/lib/systemd/systemd-journal-remote --split-mode=none --output="$TEST_JOURNAL/system.journal" -
       substitute ${fixture} test.alloy \
         --replace-fail 'loki.source.journal "journal" {' 'loki.source.journal "journal" {
           path = sys.env("TEST_JOURNAL")' \
@@ -127,10 +129,10 @@ in
         echo 'Restricted file, request or test secret reached the output' >&2
         exit 1
       fi
-      for event in NESTED_EVENT EXTRA_EVENT MESSAGES_EVENT SYSLOG_EVENT {file,system,access,network}' token:REDACTED !'; do
+      for event in NESTED_EVENT EXTRA_EVENT MESSAGES_EVENT SYSLOG_EVENT {file,journal,network}' token:REDACTED !'; do
         grep -Fq "$event" actual
       done
-      grep -F 'access token:REDACTED !' actual | grep -Fq 'namespace=\"nginx-access\"'
-      test "$(grep -Fc 'msg="received log entry"' actual)" -eq 8
+      test "$(grep -F 'unit=\"nginx.service\"' actual | grep -Fc nginx_access)" -eq 4
+      test "$(grep -Fc 'msg="received log entry"' actual)" -eq 11
       touch "$out"
     ''
