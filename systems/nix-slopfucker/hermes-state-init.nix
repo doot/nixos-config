@@ -51,6 +51,9 @@ in {
   ];
 
   system.activationScripts.hermes-agent-setup.text = lib.mkForce "";
+  # RestrictSUIDSGID blocks copying inherited setgid modes into skill snapshots.
+  systemd.tmpfiles.rules = ["d ${cfg.stateDir}/.hermes/skills 0700 ${cfg.user} ${cfg.group} - -"];
+
   systemd.services.hermes-agent = {
     serviceConfig.LoadCredential =
       lib.zipListsWith (name: path: "${name}:${path}") envCredentialNames cfg.environmentFiles
@@ -60,6 +63,7 @@ in {
       (
         ${lib.optionalString hasCredentials ''cd "$CREDENTIALS_DIRECTORY" || exit 1''}
         ${stateSetup}
+        ${lib.getExe (import ./hermes-migrate-skills.nix {inherit pkgs;})}
         rm -f ${lib.escapeShellArg "${cfg.stateDir}/.hermes/.container-mode"}
       )
     '';
