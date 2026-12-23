@@ -36,6 +36,9 @@ in rec {
     gateway = {
       ip = "192.168.1.1";
     };
+    iphone = {
+      netbirdIp = "100.109.103.188";
+    };
   };
 
   # Compat alias so existing `network.ips.*` references stay untouched.
