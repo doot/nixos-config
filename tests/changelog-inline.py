@@ -89,7 +89,7 @@ assert Path("feed.atom").read_bytes() == last_feed
 stream = Path("events.json").read_bytes()
 events = [json.loads(line) for line in stream.splitlines()]
 bodies = [p.read_text().rstrip("\n") for p in Path.cwd().glob("*.body")]
-assert len(events) == len(bodies) == 12
+assert len(events) == len(bodies) == 15
 assert sorted(m["message"] for m in events) == sorted(bodies)
 assert all("attachment" not in m and 0 < len(m["message"].encode()) < limit for m in events)
 with patch("urllib.request.urlopen", return_value=io.BytesIO(stream)) as fetch:
