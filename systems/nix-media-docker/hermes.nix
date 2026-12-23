@@ -19,6 +19,7 @@
     # WebSocket ticket, so discard them all.
     error_log /dev/null;
     access_log /var/log/nginx/hermes-webapp.access.log hermes_webapp;
+    ${config.lib.alloy.nginxJournalLog or ""}
   '';
 in {
   users.groups.${tunnelGroup} = {};
