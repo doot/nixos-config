@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 
 from hermes_cli.observability.shared_metrics_consent import consent_state
@@ -131,6 +132,13 @@ servers = [match.group(0) for match in re.finditer(r"(?ms)^([ \t]*)server \{\n.*
 webapp_blocks = [s for s in servers if re.search(rf"server_name\s+{re.escape(HOST)}[ ;]", s)]
 otlp_blocks = [s for s in servers if re.search(rf"server_name\s+{re.escape(OTLP_HOST)}[ ;]", s)]
 assert len(webapp_blocks) == 2, f"Expected both Hermes webapp vhosts, found {len(webapp_blocks)}"
+(webapp_tls,) = (block for block in webapp_blocks if "ssl_certificate " in block)
+iphone = ip_address(SETTINGS["iphoneNetbirdIP"])
+local_cidrs = SETTINGS["localClientCidrs"]
+assert all(iphone not in ip_network(cidr) for cidr in local_cidrs), "The NetBird exception must stay specific to Hermes"
+allowed = set(re.findall(r"(?m)^\s*allow\s+([^;]+);", webapp_tls))
+assert allowed == {*local_cidrs, f"{iphone}/32"}, allowed
+
 assert len(otlp_blocks) == 1 and "ssl_certificate " in otlp_blocks[0], "Expected one HTTPS-only OTLP vhost"
 gateway_acl = f"allow {SETTINGS['gatewayIP']};"
 receiver = f"http://{SETTINGS['receiver']}/v1/metrics"

@@ -49,6 +49,8 @@ in
       TEST_CONFIG = builtins.toJSON {
         inherit (settings) telemetry;
         inherit otlpHost;
+        inherit (network) localClientCidrs;
+        iphoneNetbirdIP = network.hosts.iphone.netbirdIp;
         gatewayIP = network.hosts.nix-slopfucker.ip;
         receiver = cfg.services.opentelemetry-collector.settings.receivers.otlp.protocols.http.endpoint;
         command = cfg.systemd.services.nginx.serviceConfig.ExecStart;
