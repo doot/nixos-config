@@ -492,6 +492,7 @@ in {
           display = {
             skin = "slate";
             compact = true;
+            prompt_suggestions = false;
             show_cost = true;
             timestamps = true;
             interface = "tui";
