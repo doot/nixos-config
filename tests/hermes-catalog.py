@@ -1,10 +1,11 @@
-"""Check the bundled warning hooks and Grafana discovery without a Grafana instance."""
+"""Check install policies, warning hooks and Grafana discovery offline."""
 
 import json
 import os
 from pathlib import Path
 from unittest.mock import patch
 
+from approval.tool_policy import explain_tool_call
 from hermes_cli.plugins import invoke_hook
 from mcp import ClientSession
 from tools.mcp import discover_mcp_tools, shutdown_mcp_servers
@@ -12,6 +13,12 @@ from tools.registry import registry
 
 if not __debug__ or Path(os.environ["HERMES_HOME"]) != Path(os.environ["TMPDIR"]) / ".hermes":
     raise SystemExit("Run the hermes-catalog flake check with its disposable profile")
+
+for tool, read_action in [("manage_catalog", "search"), ("manage_connections", "status")]:
+    install = explain_tool_call(tool, {"action": "install"})
+    assert install["verdict"] == "deny" and install["deciding_rules"], install
+    read = explain_tool_call(tool, {"action": read_action})
+    assert read["verdict"] == "allow", read
 
 workflow = {"path": ".github/workflows/check.yml", "content": "name: check\n"}
 assert not invoke_hook("pre_tool_call", tool_name="write_file", args=workflow)
