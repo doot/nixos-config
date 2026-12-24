@@ -7,6 +7,7 @@
   receiver = tempo.settings.distributor.receivers.otlp.protocols.grpc.endpoint;
 in
   assert tempo.enable && !tempo.settings.usage_report.reporting_enabled;
+  assert config.systemd.services.tempo.serviceConfig.WorkingDirectory == "/var/lib/tempo";
   assert server.http_listen_address == "127.0.0.1" && server.grpc_listen_address == "127.0.0.1";
   assert datasource.url == "http://${server.http_listen_address}:${toString server.http_listen_port}" && datasource.access == "proxy";
   assert pkgs.lib.hasPrefix "127.0.0.1:" receiver && collector.exporters."otlp_grpc/tempo".endpoint == receiver;

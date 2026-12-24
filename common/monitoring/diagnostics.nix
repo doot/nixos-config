@@ -1,6 +1,5 @@
 {config, ...}: let
   tempo = config.services.tempo.settings;
-  tempoDir = config.systemd.services.tempo.serviceConfig.WorkingDirectory;
   lokiPort = config.services.loki.configuration.server.http_listen_port;
   loopback = "127.0.0.1";
 in {
@@ -22,11 +21,11 @@ in {
         };
         live_store = {
           ring.instance_addr = loopback;
-          wal.path = "${tempoDir}/live-store/traces";
-          shutdown_marker_dir = "${tempoDir}/live-store/shutdown-marker";
+          wal.path = "live-store/traces";
+          shutdown_marker_dir = "live-store/shutdown-marker";
         };
-        backend_scheduler.local_work_path = "${tempoDir}/scheduler";
-        block_builder.wal.path = "${tempoDir}/block-builder";
+        backend_scheduler.local_work_path = "scheduler";
+        block_builder.wal.path = "block-builder";
         backend_worker = {
           ring.instance_addr = loopback;
           compaction.block_retention = "168h";
@@ -37,8 +36,8 @@ in {
         };
         storage.trace = {
           backend = "local";
-          wal.path = "${tempoDir}/wal";
-          local.path = "${tempoDir}/blocks";
+          wal.path = "wal";
+          local.path = "blocks";
         };
       };
     };
