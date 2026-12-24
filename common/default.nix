@@ -145,6 +145,7 @@ in {
       fd
       file
       unstable-small.fzf
+      glow
       gnumake
       htop
       jq
