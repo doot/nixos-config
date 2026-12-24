@@ -131,10 +131,29 @@ in {
           # Drop stale gauges even when the collector itself remains reachable.
           metric_expiration = "3m";
         };
+        # The exporter caches each label set. Keep current values per connector and timestamp state observations.
+        processors.transform.metric_statements = [
+          {
+            context = "metric";
+            statements = [
+              ''copy_metric(name="hermes.platform.state.last_seen_seconds") where metric.name == "hermes.platform.degraded"''
+              ''set(metric.name, Concat([metric.name, "last_seen_seconds"], ".")) where IsMatch(metric.name, "^hermes[.]gateway[.](state|memory_pressure|previous_exit)$")''
+            ];
+          }
+          {
+            context = "datapoint";
+            statements = [
+              ''delete_key(datapoint.attributes, "hermes.platform.state") where metric.name == "hermes.platform.up" or metric.name == "hermes.platform.degraded"''
+              ''delete_key(datapoint.attributes, "hermes.error_code") where metric.name == "hermes.platform.degraded"''
+              ''set(datapoint.value_double, Double(datapoint.time_unix_nano) / 1000000000.0) where IsMatch(metric.name, "^hermes[.].*[.]last_seen_seconds$")''
+            ];
+          }
+        ];
         service = {
           telemetry.metrics.level = "none";
           pipelines.metrics = {
             receivers = ["otlp"];
+            processors = ["transform"];
             exporters = ["prometheus"];
           };
         };
