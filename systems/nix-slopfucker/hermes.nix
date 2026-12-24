@@ -492,6 +492,7 @@ in {
           display = {
             skin = "slate";
             compact = true;
+            prompt_suggestions = false;
             show_cost = true;
             timestamps = true;
             interface = "tui";
@@ -535,7 +536,13 @@ in {
             basic_auth.username = "admin";
             session_token_auth.enabled = false;
           };
-          approvals.timeout = 24 * 60 * 60;
+          approvals = {
+            timeout = 24 * 60 * 60;
+            tools = {
+              "manage_catalog(action=install)" = "deny";
+              "manage_connections(action=install)" = "deny";
+            };
+          };
           agent = {
             audio_input_mode = "text";
             clarify_timeout = 0;
