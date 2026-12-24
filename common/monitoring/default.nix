@@ -333,11 +333,11 @@ in {
             {
               source_labels = ["__name__"];
               action = "keep";
-              regex = "hermes_gateway_up|hermes_cron_.*";
+              regex = "hermes_(gateway|platform|cron)_.*";
             }
             {
               action = "labelkeep";
-              regex = "__name__|job|instance|exported_instance|service_version|hermes_supervision_mode";
+              regex = "__name__|job|instance|exported_instance|service_version|hermes_(supervision_mode|gateway_state|platform|platform_state|error_code|previous_exit|memory_pressure)";
             }
           ];
         }
