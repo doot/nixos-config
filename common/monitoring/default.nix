@@ -7,6 +7,7 @@
 }: let
   network = import ../network.nix;
   collector = config.services.opentelemetry-collector.settings;
+  tempo = config.services.tempo.settings;
   loki_port = 3100;
 
   # OTLP/HTTP standard port; nginx needs the explicit endpoint.
@@ -18,6 +19,8 @@
   sh_fqdn = network.hosts.synology.fqdn;
   pve_fqdn = network.hosts.proxmox.fqdn;
 in {
+  imports = [./diagnostics.nix];
+
   # This is necessary since the NixOS Prometheus services does not have an easy way to set the data directory
   fileSystems."/var/lib/prometheus2/data" = {
     depends = [
@@ -111,6 +114,13 @@ in {
           type = "prometheus";
           access = "proxy";
           url = "https://prom.${fqdn}";
+        }
+        {
+          name = "Tempo";
+          uid = "tempo";
+          type = "tempo";
+          access = "proxy";
+          url = "http://${tempo.server.http_listen_address}:${toString tempo.server.http_listen_port}";
         }
         {
           name = "Loki";
@@ -423,13 +433,13 @@ in {
         onlySSL = true;
         proxyRoot = false;
         allowAddresses = [network.hosts.nix-slopfucker.ip];
-        extraLocations."= /v1/metrics" = {
-          proxyPass = "http://${collector.receivers.otlp.protocols.http.endpoint}/v1/metrics";
+        extraLocations = lib.genAttrs ["= /v1/metrics" "= /v1/logs" "= /v1/traces"] (location: {
+          proxyPass = "http://${collector.receivers.otlp.protocols.http.endpoint}${lib.removePrefix "= " location}";
           extraConfig = ''
             limit_except POST { deny all; }
             client_max_body_size 256k;
           '';
-        };
+        });
       }
       {
         name = "uptime-kuma";

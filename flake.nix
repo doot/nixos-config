@@ -169,6 +169,7 @@
       neovim-nmd = self.nixosConfigurations.${host_nmd}.config.programs.neovim.finalPackage;
       neovim-role = import ./tests/neovim-role.nix {host = self.nixosConfigurations.${host_slop};};
       neovim-treesitter = import ./tests/neovim-treesitter.nix {host = self.nixosConfigurations.${host_slop};};
+      tempo = import ./tests/tempo.nix {host = self.nixosConfigurations.${host_nmd};};
       hermes-webapp = import ./tests/hermes-webapp.nix {inherit inputs;};
       alloy-logs = import ./tests/alloy-logs.nix {host = self.nixosConfigurations.${host_nmd};};
       otel-collector = self.nixosConfigurations.${host_nmd}.config.system.build.opentelemetryCollectorConfig;
