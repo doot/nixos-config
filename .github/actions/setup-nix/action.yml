@@ -26,6 +26,14 @@ runs:
             or error("CI setting \($name) differs from flake.nix");
           check("substituters") and check("trusted-public-keys")
         '
+    - name: Check Hestia binary version
+      shell: bash
+      run: |
+        yq -e '
+          .runs.steps[] | select(.uses == "Mic92/hestia@*") |
+          [(.uses | line_comment), .with.version] | unique |
+          ((length == 1) and (.[0] != "")) // error("Hestia with.version must match the tag next to uses")
+        ' "$GITHUB_ACTION_PATH/action.yml"
     - uses: Mic92/hestia@dfed9ced335d28978ba74e513939a10db1f71025 # v3.1.0
       with:
         # Bump the binary with the action SHA; Dependabot only updates the action.
