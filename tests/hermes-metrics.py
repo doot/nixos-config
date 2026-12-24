@@ -22,19 +22,16 @@ try:
 
     platforms = [f"connector{i}" for i in range(32)]
     transitions = [("connected", 1, "0.1", "manual"), ("fatal", 0, "0.2", "systemd"), ("connected", 1, "0.2", "systemd"), ("failed", 0, "0.2", "systemd")]
-    for state, up, version, supervision in transitions:
+    for agents, (state, up, version, supervision) in enumerate(transitions, start=1):
         metrics = []
-        for name, value in [("up", up), ("degraded", 1 - up)]:
+        base = {"service.instance.id": "gateway", "service.version": version, "hermes.supervision_mode": supervision}
+        for name, value in [("gateway.active_agents", agents), ("platform.up", up), ("platform.degraded", 1 - up)]:
             points = []
-            for platform in platforms:
-                attributes = {
-                    "service.instance.id": "gateway",
-                    "service.version": version,
-                    "hermes.supervision_mode": supervision,
-                    "hermes.platform": platform,
-                    "hermes.platform.state": state,
-                }
-                if name == "degraded":
+            for platform in platforms if name.startswith("platform.") else [None]:
+                attributes = base.copy()
+                if platform is not None:
+                    attributes.update({"hermes.platform": platform, "hermes.platform.state": state})
+                if name == "platform.degraded":
                     attributes["hermes.error_code"] = "unknown" if up else "timeout"
                 points.append(
                     {
@@ -43,7 +40,7 @@ try:
                         "attributes": [{"key": k, "value": {"stringValue": v}} for k, v in attributes.items()],
                     }
                 )
-            metrics.append({"name": f"hermes.platform.{name}", "gauge": {"dataPoints": points}})
+            metrics.append({"name": f"hermes.{name}", "gauge": {"dataPoints": points}})
         payload = json.dumps({"resourceMetrics": [{"scopeMetrics": [{"metrics": metrics}]}]})
         receiver.request("POST", "/v1/metrics", payload, {"Content-Type": "application/json"})
         response = receiver.getresponse()
@@ -52,8 +49,10 @@ try:
 
     exporter.request("GET", "/metrics")
     lines = exporter.getresponse().read().decode().splitlines()
-    samples = [line for line in lines if line.startswith("hermes_platform_")]
+    samples = [line for line in lines if line.startswith("hermes_")]
     assert len(samples) <= int(os.environ["SAMPLE_LIMIT"]), len(samples)
+    workload = [line for line in samples if line.startswith("hermes_gateway_active_agents{")]
+    assert len(workload) == 1 and float(workload[0].split()[-1]) == len(transitions), workload
     for platform in platforms:
         subset = [line for line in samples if f'hermes_platform="{platform}"' in line]
         for metric, expected in [("up", 0), ("degraded", 1)]:

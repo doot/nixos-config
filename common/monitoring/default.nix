@@ -143,6 +143,7 @@ in {
           {
             context = "datapoint";
             statements = [
+              ''keep_keys(datapoint.attributes, ["service.instance.id"]) where IsMatch(metric.name, "^hermes[.]gateway[.]") and not IsMatch(metric.name, "[.]last_seen_seconds$")''
               ''keep_keys(datapoint.attributes, ["service.instance.id", "hermes.platform"]) where IsMatch(metric.name, "^hermes[.]platform[.](up|degraded)$")''
               ''set(datapoint.value_double, Double(datapoint.time_unix_nano) / 1000000000.0) where IsMatch(metric.name, "^hermes[.].*[.]last_seen_seconds$")''
             ];
