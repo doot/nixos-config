@@ -102,7 +102,7 @@ in {
       # The automatic redirect server cannot inherit this vhost's log policy.
       onlySSL = true;
       unixSocket = socket;
-      allowAddresses = network.localClientCidrs;
+      allowAddresses = network.localClientCidrs ++ [network.netbirdCidr];
       replaceForwardedHeaders = true;
       extraLocations."/api/audio/".return = "403";
       extraConfig = ''
