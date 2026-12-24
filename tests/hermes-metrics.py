@@ -21,7 +21,14 @@ try:
         raise AssertionError("OTLP receiver did not start")
 
     platforms = [f"connector{i}" for i in range(32)]
-    transitions = [("connected", 1, "0.1", "manual"), ("fatal", 0, "0.2", "systemd"), ("connected", 1, "0.2", "systemd"), ("failed", 0, "0.2", "systemd")]
+    transitions = [
+        ("connected", 1, "0.1", "manual"),
+        ("fatal", 0, "0.2", "systemd"),
+        ("connected", 1, "0.2", "systemd"),
+        ("retrying", 0, "0.2", "systemd"),
+        ("disconnected", 0, "0.2", "systemd"),
+        ("failed", 0, "0.2", "systemd"),
+    ]
     for agents, (state, up, version, supervision) in enumerate(transitions, start=1):
         metrics = []
         base = {"service.instance.id": "gateway", "service.version": version, "hermes.supervision_mode": supervision}

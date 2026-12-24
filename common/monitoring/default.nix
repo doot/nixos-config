@@ -347,7 +347,7 @@ in {
         {
           job_name = "hermes";
           static_configs = [{targets = [collector.exporters.prometheus.endpoint];}];
-          sample_limit = 256;
+          sample_limit = 512;
           metric_relabel_configs = [
             {
               source_labels = ["__name__"];
