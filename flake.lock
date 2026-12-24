@@ -267,11 +267,11 @@
         "uv2nix": "uv2nix"
       },
       "locked": {
-        "lastModified": 1798116640,
-        "narHash": "sha256-36N0qmeuz9bij5HjhpAKvC2r4t0wjjieAjWXOldjMDQ=",
+        "lastModified": 1798146430,
+        "narHash": "sha256-6y2YS8I8gB+N1JYhTAy4zM3wjuouEB+0xvxrfeBEO1A=",
         "owner": "NousResearch",
         "repo": "hermes-agent",
-        "rev": "ccf7a54a5d3160e92fe5323267afe8e1a9c9337e",
+        "rev": "393773ea0e62ad029b56b7346e20848124806782",
         "type": "github"
       },
       "original": {
@@ -283,11 +283,11 @@
     "hermes-holographic": {
       "flake": false,
       "locked": {
-        "lastModified": 1798103262,
-        "narHash": "sha256-Hwx3vlMFe2Q9JaVvvnGvQ8PjWvDiJOAsa48k+1citEQ=",
+        "lastModified": 1798142510,
+        "narHash": "sha256-z/ZyMdY3lkK2/5Gjh56EVapPl2lv9O2MYV4djxZxK30=",
         "owner": "itpartypattaya",
         "repo": "hermes-plugin-holographic",
-        "rev": "ed3e3ba4058d4e3fa66211d120241d0607955d26",
+        "rev": "c010c2cc502510fbb90e01b79c6b26173d9db3db",
         "type": "github"
       },
       "original": {
@@ -573,11 +573,11 @@
       },
       "locked": {
         "dir": "priv",
-        "lastModified": 1798097339,
-        "narHash": "sha256-lFj6kR+y0jKzNyhN8Cxjl9C7RNHafIupQK9W4EX/bfk=",
+        "lastModified": 1798142909,
+        "narHash": "sha256-KR3ngiM5Qvp5QGYKTDPpCKMZ5us56NkelT6KiXgczd0=",
         "owner": "doot",
         "repo": "nixos-config",
-        "rev": "c0635ad8f33ccc1b67af67f2f6ec132c07e9026d",
+        "rev": "587fd4ba5c26dd37cc08edc286f41e72acf490b3",
         "type": "github"
       },
       "original": {
