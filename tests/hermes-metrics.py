@@ -20,18 +20,30 @@ try:
     else:
         raise AssertionError("OTLP receiver did not start")
 
-    for state, up in [("connected", 1), ("fatal", 0)]:
+    platforms = [f"connector{i}" for i in range(32)]
+    transitions = [("connected", 1, "0.1", "manual"), ("fatal", 0, "0.2", "systemd"), ("connected", 1, "0.2", "systemd"), ("failed", 0, "0.2", "systemd")]
+    for state, up, version, supervision in transitions:
         metrics = []
         for name, value in [("up", up), ("degraded", 1 - up)]:
-            attributes = {"hermes.platform": "matrix", "hermes.platform.state": state}
-            if name == "degraded":
-                attributes["hermes.error_code"] = "unknown" if up else "timeout"
-            point = {
-                "timeUnixNano": str(time.time_ns()),
-                "asInt": str(value),
-                "attributes": [{"key": k, "value": {"stringValue": v}} for k, v in attributes.items()],
-            }
-            metrics.append({"name": f"hermes.platform.{name}", "gauge": {"dataPoints": [point]}})
+            points = []
+            for platform in platforms:
+                attributes = {
+                    "service.instance.id": "gateway",
+                    "service.version": version,
+                    "hermes.supervision_mode": supervision,
+                    "hermes.platform": platform,
+                    "hermes.platform.state": state,
+                }
+                if name == "degraded":
+                    attributes["hermes.error_code"] = "unknown" if up else "timeout"
+                points.append(
+                    {
+                        "timeUnixNano": str(time.time_ns()),
+                        "asInt": str(value),
+                        "attributes": [{"key": k, "value": {"stringValue": v}} for k, v in attributes.items()],
+                    }
+                )
+            metrics.append({"name": f"hermes.platform.{name}", "gauge": {"dataPoints": points}})
         payload = json.dumps({"resourceMetrics": [{"scopeMetrics": [{"metrics": metrics}]}]})
         receiver.request("POST", "/v1/metrics", payload, {"Content-Type": "application/json"})
         response = receiver.getresponse()
@@ -40,11 +52,17 @@ try:
 
     exporter.request("GET", "/metrics")
     lines = exporter.getresponse().read().decode().splitlines()
-    for metric, expected in [("up", 0), ("degraded", 1)]:
-        samples = [line for line in lines if line.startswith(f"hermes_platform_{metric}{{")]
-        assert len(samples) == 1 and 'hermes_platform="matrix"' in samples[0] and float(samples[0].split()[-1]) == expected, samples
-    states = [line for line in lines if line.startswith("hermes_platform_state_last_seen_seconds{")]
-    assert len(states) == 2 and 'hermes_platform_state="fatal"' in max(states, key=lambda line: float(line.split()[-1])), states
+    samples = [line for line in lines if line.startswith("hermes_platform_")]
+    assert len(samples) <= int(os.environ["SAMPLE_LIMIT"]), len(samples)
+    for platform in platforms:
+        subset = [line for line in samples if f'hermes_platform="{platform}"' in line]
+        for metric, expected in [("up", 0), ("degraded", 1)]:
+            current = [line for line in subset if line.startswith(f"hermes_platform_{metric}{{")]
+            assert len(current) == 1 and float(current[0].split()[-1]) == expected, current
+        states = [line for line in subset if line.startswith("hermes_platform_state_last_seen_seconds{")]
+        assert len(states) == len(transitions), states
+        latest = max(states, key=lambda line: float(line.split()[-1]))
+        assert 'hermes_platform_state="failed"' in latest and 'service_version="0.2"' in latest and 'hermes_supervision_mode="systemd"' in latest, latest
 finally:
     process.terminate()
     process.wait(timeout=5)

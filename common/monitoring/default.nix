@@ -143,8 +143,7 @@ in {
           {
             context = "datapoint";
             statements = [
-              ''delete_key(datapoint.attributes, "hermes.platform.state") where metric.name == "hermes.platform.up" or metric.name == "hermes.platform.degraded"''
-              ''delete_key(datapoint.attributes, "hermes.error_code") where metric.name == "hermes.platform.degraded"''
+              ''keep_keys(datapoint.attributes, ["service.instance.id", "hermes.platform"]) where IsMatch(metric.name, "^hermes[.]platform[.](up|degraded)$")''
               ''set(datapoint.value_double, Double(datapoint.time_unix_nano) / 1000000000.0) where IsMatch(metric.name, "^hermes[.].*[.]last_seen_seconds$")''
             ];
           }
@@ -347,7 +346,7 @@ in {
         {
           job_name = "hermes";
           static_configs = [{targets = [collector.exporters.prometheus.endpoint];}];
-          sample_limit = 64;
+          sample_limit = 256;
           metric_relabel_configs = [
             {
               source_labels = ["__name__"];
