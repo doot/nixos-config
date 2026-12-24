@@ -10,10 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: cachix/install-nix-action@v32
-      - uses: cachix/cachix-action@v18
-        with:
-          name: devenv
+      - uses: ./.github/actions/setup-nix
       - name: Install devenv.sh
         run: nix profile install nixpkgs#devenv
       - name: Build the devenv shell and run any pre-commit hooks
