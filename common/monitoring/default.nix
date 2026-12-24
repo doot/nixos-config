@@ -131,10 +131,29 @@ in {
           # Drop stale gauges even when the collector itself remains reachable.
           metric_expiration = "3m";
         };
+        # The exporter caches each label set. Keep current values per connector and timestamp state observations.
+        processors.transform.metric_statements = [
+          {
+            context = "metric";
+            statements = [
+              ''copy_metric(name="hermes.platform.state.last_seen_seconds") where metric.name == "hermes.platform.degraded"''
+              ''set(metric.name, Concat([metric.name, "last_seen_seconds"], ".")) where IsMatch(metric.name, "^hermes[.]gateway[.](state|memory_pressure|previous_exit)$")''
+            ];
+          }
+          {
+            context = "datapoint";
+            statements = [
+              ''keep_keys(datapoint.attributes, ["service.instance.id"]) where IsMatch(metric.name, "^hermes[.]gateway[.]") and not IsMatch(metric.name, "[.]last_seen_seconds$")''
+              ''keep_keys(datapoint.attributes, ["service.instance.id", "hermes.platform"]) where IsMatch(metric.name, "^hermes[.]platform[.](up|degraded)$")''
+              ''set(datapoint.value_double, Double(datapoint.time_unix_nano) / 1000000000.0) where IsMatch(metric.name, "^hermes[.].*[.]last_seen_seconds$")''
+            ];
+          }
+        ];
         service = {
           telemetry.metrics.level = "none";
           pipelines.metrics = {
             receivers = ["otlp"];
+            processors = ["transform"];
             exporters = ["prometheus"];
           };
         };
@@ -328,16 +347,16 @@ in {
         {
           job_name = "hermes";
           static_configs = [{targets = [collector.exporters.prometheus.endpoint];}];
-          sample_limit = 64;
+          sample_limit = 512;
           metric_relabel_configs = [
             {
               source_labels = ["__name__"];
               action = "keep";
-              regex = "hermes_gateway_up|hermes_cron_.*";
+              regex = "hermes_(gateway|platform|cron)_.*";
             }
             {
               action = "labelkeep";
-              regex = "__name__|job|instance|exported_instance|service_version|hermes_supervision_mode";
+              regex = "__name__|job|instance|exported_instance|service_version|hermes_(supervision_mode|gateway_state|platform|platform_state|error_code|previous_exit|memory_pressure)";
             }
           ];
         }
