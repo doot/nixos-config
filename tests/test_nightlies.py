@@ -1,0 +1,119 @@
+"""Exercise the nvd filter against disposable system generations."""
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+PROFILES = "<<< /nix/var/nix/profiles/system-1023-link\n>>> /nix/var/nix/profiles/system-1024-link\n"
+CLOSURE = "Closure size: 3012 -> 3012 (31 paths added, 31 paths removed, delta +0, disk usage -8.0MiB)."
+OLD = "20261218-121945-e832d45d"
+NEW = "20261221-010340-d3ea91de"
+
+
+class Nightlies(unittest.TestCase):
+    """Compare the complete notification, including unmoved nvd rows."""
+
+    command = (sys.executable, "modules/nixos-changelog/nightlies.py")
+
+    def _format(self, diff: str, old: dict[str, str] | None, new: dict[str, str]) -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            profiles = Path(tmp) / "old", Path(tmp) / "new"
+            for profile, versions in zip(profiles, (old, new), strict=True):
+                if versions is not None:
+                    manifest = profile / "etc/nixos-changelog/nightlies.json"
+                    manifest.parent.mkdir(parents=True)
+                    manifest.write_text(json.dumps(versions))
+            return subprocess.check_output([*self.command, *profiles], input=diff, text=True)
+
+    def test_mixed_update(self) -> None:
+        regular = f"""{PROFILES}Version changes:
+[U.]  #1  immich                   3.4.3 -> 4.0.0
+[U*]  #2  immich-cli               3.4.3 -> 4.0.0
+[U.]  #3  immich-ml                3.4.3 -> 4.0.0
+[U.]  #4  python3.14-immich-model  0-unstable-2026-10-20 -> 0-unstable-2026-11-10
+[U*]  #5  stylua                   2.6.0 -> 2.7.0
+"""
+        wezterm = f"""[U.]  #6  wezterm                  {OLD} -> {NEW}
+[U*]  #7  wezterm-headless         {OLD} -> {NEW}
+[U.]  #8  wezterm-terminfo         {OLD} -> {NEW}
+"""
+        added = "Added packages:\n[A+]  #1  ripgrep  15.1.0\n"
+        grouped = f"Nightly updates:\nWezTerm: {OLD} -> {NEW}\n  [U.] #6 wezterm, [U*] #7 wezterm-headless, [U.] #8 wezterm-terminfo\n"
+        self.assertEqual(self._format(regular + wezterm + added + CLOSURE, {"wezterm": OLD}, {"wezterm": NEW}), regular + added + grouped + CLOSURE)
+
+    def test_only_nightly_versions(self) -> None:
+        diff = f"""{PROFILES}Version changes:
+[D*]  #01  neovim            37e2ee4 -> 4fe31d8
+[D.]  #02  neovim-unwrapped  37e2ee4 -> 4fe31d8
+[D.]  #03  tree-sitter-c-neovim  37e2ee4 -> 4fe31d8
+[U+]  #04  wezterm-headless  {OLD} -> {NEW}
+{CLOSURE}
+"""
+        expected = f"""{PROFILES}Nightly updates:
+Neovim: 37e2ee4 -> 4fe31d8
+  [D*] #01 neovim, [D.] #02 neovim-unwrapped, [D.] #03 tree-sitter-c-neovim
+WezTerm: {OLD} -> {NEW}
+  [U+] #04 wezterm-headless
+{CLOSURE}
+"""
+        self.assertEqual(self._format(diff, {"wezterm": OLD, "neovim": "37e2ee4"}, {"wezterm": NEW, "neovim": "4fe31d8"}), expected)
+
+    def test_neovim_revisions_reported_as_add_remove_pairs(self) -> None:
+        for new, added in [("4fe31d8", "neovim-unwrapped  4fe31d8"), ("b309885", "neovim-unwrapped-b309885  <none>")]:
+            with self.subTest(new=new):
+                diff = f"""{PROFILES}Added packages:
+[A+]  #1  {added}
+Removed packages:
+[R-]  #1  neovim-unwrapped-d7178fb  <none>
+[R.]  #2  tree-sitter-vim-neovim-d7178fb  <none>
+{CLOSURE}"""
+                expected = f"""{PROFILES}Removed packages:
+[R.]  #2  tree-sitter-vim-neovim-d7178fb  <none>
+Nightly updates:
+Neovim: d7178fb -> {new}
+  [R-] #1 -> [A+] #1 neovim-unwrapped
+{CLOSURE}"""
+                self.assertEqual(self._format(diff, {"neovim": "d7178fb"}, {"neovim": new}), expected)
+
+    def test_grammar_list_wraps_between_packages(self) -> None:
+        names = [f"tree-sitter-{lang}-neovim" for lang in ("c", "diff", "lua", "markdown", "markdown_inline", "query", "vim", "vimdoc")]
+        rows = [f"[D.]  #{i}  {name}  37e2ee4 -> 4fe31d8" for i, name in enumerate(names, 1)]
+        diff = "\n".join(["Version changes:", *rows, CLOSURE])
+        formatted = self._format(diff, {"neovim": "37e2ee4"}, {"neovim": "4fe31d8"})
+        self.assertEqual(formatted.count("37e2ee4 -> 4fe31d8"), 1)
+        for i, name in enumerate(names, 1):
+            self.assertIn(f"[D.] #{i} {name}", formatted)
+        self.assertLessEqual(max(map(len, formatted.splitlines())), 100)
+
+    def test_no_matching_nightlies(self) -> None:
+        diff = f"""{PROFILES}Version changes:
+[U*]  #1  neovim          0.11.5 -> 0.12.0
+[U.]  #2  wezterm         20240203-110809-5046fc22 -> 20240203-110810-5046fc23
+[U.]  #3  wezterm-helper  {OLD} -> {NEW}
+[C*]  #4  wezterm-headless  1.0, {OLD} -> 1.0, {NEW}
+[U.]  #5  unrelated       0-unstable-2026-10-20 -> 0-unstable-2026-11-10
+[U.]  #6  wezterm-terminfo  0-unstable-2026-11-20 -> {NEW}
+{CLOSURE}"""
+        self.assertEqual(self._format(diff, {"wezterm": OLD, "neovim": "37e2ee4"}, {"wezterm": NEW, "neovim": "4fe31d8"}), diff)
+
+    def test_unverified_transitions_stay_prominent(self) -> None:
+        diff = PROFILES + f"Version changes:\n[U*]  #1  neovim  1234567 -> 3456789\n{CLOSURE}"
+        for old, new in [
+            (None, {"neovim": "3456789"}),
+            ({}, {"neovim": "3456789"}),
+            ({"neovim": "1234567"}, {}),
+            ({"neovim": "1111111"}, {"neovim": "3456789"}),
+        ]:
+            with self.subTest(old=old, new=new):
+                self.assertEqual(self._format(diff, old, new), diff)
+
+    def test_incomplete_diff_is_not_truncated(self) -> None:
+        diff = PROFILES + f"Version changes:\n[U*]  #1  wezterm  {OLD} -> {NEW}"
+        self.assertEqual(self._format(diff, {"wezterm": OLD}, {"wezterm": NEW}), diff)
+
+
+if __name__ == "__main__":
+    unittest.main()
