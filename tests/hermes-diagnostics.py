@@ -27,7 +27,12 @@ spans = []
 for event in ("gateway_health", "cron_execution"):
     kind_attr = {"key": "hermes.event", "value": {"stringValue": event}}
     spans.append(dict(span, name=f"hermes.{event}", attributes=[marker, kind_attr]))
-spans.extend([dict(span, name="gen_ai.chat"), dict(spans[0], status={"message": "PRIVATE_MARKER"}), dict(spans[1], events=[{"name": "PRIVATE_MARKER"}])])
+spans.extend([
+    dict(span, name="gen_ai.chat"),
+    dict(spans[0], status={"message": "PRIVATE_MARKER"}),
+    dict(spans[1], events=[{"name": "PRIVATE_MARKER"}]),
+    dict(spans[0], links=[{"traceId": "c" * 32, "spanId": "d" * 16, "attributes": [marker]}]),
+])
 logs = [log, {"body": {"stringValue": "PRIVATE_MARKER"}}]
 process = subprocess.Popen(["otelcol", "--config=file:collector.json"])
 try:
@@ -48,7 +53,10 @@ try:
     ]:
         scoped = {key: records, "scope": {"attributes": [marker]}}
         tag = {"key": "telemetry.scope", "value": {"stringValue": scope}}
-        resources = [{"resource": {"attributes": attrs}, f"scope{kind}": [scoped]} for attrs in ([service, tag, marker], [service], [tag])]
+        wrong_service = {"key": "service.name", "value": {"stringValue": "unrelated"}}
+        wrong_scope = {"key": "telemetry.scope", "value": {"stringValue": "unrelated"}}
+        cases = ([service, tag, marker], [service], [tag], [wrong_service, tag], [service, wrong_scope])
+        resources = [{"resource": {"attributes": attrs}, f"scope{kind}": [scoped]} for attrs in cases]
         client.request("POST", f"/v1/{signal}", json.dumps({f"resource{kind}": resources}), {"Content-Type": "application/json"})
         response = client.getresponse()
         assert response.status == 200, response.read()
@@ -61,6 +69,9 @@ for signal, kind, key in [("traces", "Spans", "spans"), ("logs", "Logs", "logRec
     text = Path(signal).read_text()
     assert "PRIVATE_MARKER" not in text, signal
     batches = [batch for line in text.splitlines() for batch in json.loads(line)[f"resource{kind}"]]
+    for batch in batches:
+        assert {entry["key"] for entry in batch["resource"]["attributes"]} == {"service.name", "telemetry.scope"}
+        assert all(not group.get("scope", {}).get("attributes") for group in batch[f"scope{kind}"])
     retained = [item for batch in batches for group in batch[f"scope{kind}"] for item in group[key]]
     if signal == "traces":
         assert sorted(item["name"] for item in retained) == ["hermes.cron_execution", "hermes.gateway_health"], retained
