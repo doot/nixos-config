@@ -26,7 +26,8 @@ _: {
   # See: devenv.yaml and https://github.com/doot/devenv-base.
 
   enterTest = ''
-    echo "Running tests"
-    nix flake check --override-input priv ./priv
+    if [[ ''${FLAKE_CHECK_IN_SEPARATE_JOB:-} != true ]]; then
+      nix flake check --override-input priv ./priv
+    fi
   '';
 }
