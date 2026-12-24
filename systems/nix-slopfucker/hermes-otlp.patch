@@ -1,0 +1,15 @@
+--- a/agent/monitoring/gateway_health_export.py
++++ b/agent/monitoring/gateway_health_export.py
+@@ -259,2 +259,5 @@
+     def __call__(self, batch: list[dict[str, Any]]) -> None:
++        from opentelemetry.context import Context
++        from opentelemetry.trace import INVALID_SPAN, set_span_in_context
++
+         sdk = self._sdk
+@@ -269,4 +272,4 @@
+             otel_logger.emit(sdk["LogRecord"](
+-                timestamp=ev.get("ts_ns"), trace_id=sdk["INVALID_TRACE_ID"], span_id=sdk["INVALID_SPAN_ID"],
+-                trace_flags=sdk["TraceFlags"].DEFAULT, severity_text=str(ev.get("severity") or "warning").upper(),
++                timestamp=ev.get("ts_ns"), context=set_span_in_context(INVALID_SPAN, Context()),
++                severity_text=str(ev.get("severity") or "warning").upper(),
+                 severity_number=_severity_number(sdk, ev.get("severity")), body=redact_bounded("gateway diagnostic"),

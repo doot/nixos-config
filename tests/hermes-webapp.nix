@@ -41,8 +41,8 @@ in
   "Alternative authentication providers must remain disabled";
   assert lib.assertMsg (!settings.telemetry.shared_metrics.enabled && !settings.telemetry.shared_metrics.send)
   "Shared metrics collection and sending must remain disabled";
-  assert lib.assertMsg (settings.monitoring.export.otlp.endpoint == "https://${otlpHost}/v1/metrics")
-  "Gateway metrics must use the HTTPS endpoint tested by nginx";
+  assert lib.assertMsg (settings.monitoring.export.otlp.endpoint == "https://${otlpHost}/v1/traces")
+  "Hermes needs the HTTPS traces URL to derive the metrics and logs routes";
     pkgs.runCommand "hermes-webapp-tests" {
       nativeBuildInputs = [pkgs.python3 pkgs.nginx pkgs.openssl pkgs.apacheHttpd];
       PYTHONPATH = inputs.hermes-agent.outPath;
