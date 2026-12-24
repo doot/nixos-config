@@ -7,6 +7,7 @@ in rec {
   inherit domain;
 
   localClientCidrs = ["127.0.0.1/32" "::1/128" "192.168.1.0/24"];
+  netbirdCidr = "100.109.0.0/16";
 
   hosts = {
     nix-media-docker = {
@@ -35,9 +36,6 @@ in rec {
     };
     gateway = {
       ip = "192.168.1.1";
-    };
-    iphone = {
-      netbirdIp = "100.109.103.188";
     };
   };
 
