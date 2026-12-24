@@ -1,0 +1,67 @@
+name: Benchmark Nix inputs
+on:
+  push:
+    branches: [bench/nix-input-cache]
+permissions:
+  contents: read
+env:
+  PREFIX: bench-inputs-${{ github.run_id }}-${{ github.run_attempt }}-
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 587fd4ba5c26dd37cc08edc286f41e72acf490b3
+          persist-credentials: false
+      - uses: ./.github/actions/setup-nix
+      - name: Full check
+        env:
+          NIX_CACHE_HOME: ${{ runner.temp }}/inputs
+        run: nix flake check --all-systems --override-input priv ./priv
+      - name: Verify source cache
+        run: |
+          git diff --exit-code -- flake.lock
+          cd "$RUNNER_TEMP/inputs" || exit 1
+          test -s fetcher-cache-v4.sqlite
+          test ! -s fetcher-cache-v4.sqlite-wal
+          test -d tarball-cache-v2/objects
+          du -sb fetcher-cache-v4.sqlite tarball-cache-v2
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ env.PREFIX }}${{ hashFiles('flake.lock') }}
+          path: |
+            ${{ runner.temp }}/inputs/fetcher-cache-v4.sqlite
+            ${{ runner.temp }}/inputs/tarball-cache-v2
+  compare:
+    needs: seed
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: [exact-1, exact-2, changed-lock]
+        mode: [control, restore]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Pin both sides of the lock-only update so moving branches cannot affect the comparison.
+          ref: ${{ matrix.sample == 'changed-lock' && '48123a22a0c20509febf4a1a894119428586c1ff' || '587fd4ba5c26dd37cc08edc286f41e72acf490b3' }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-nix
+      - name: Restore inputs
+        if: matrix.mode == 'restore'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ env.PREFIX }}${{ hashFiles('flake.lock') }}
+          restore-keys: ${{ env.PREFIX }}
+          fail-on-cache-miss: true
+          path: |
+            ${{ runner.temp }}/inputs/fetcher-cache-v4.sqlite
+            ${{ runner.temp }}/inputs/tarball-cache-v2
+      - name: Full check
+        env:
+          NIX_CACHE_HOME: ${{ runner.temp }}/inputs
+        run: nix flake check --all-systems --override-input priv ./priv
+      - run: git diff --exit-code -- flake.lock
