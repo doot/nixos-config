@@ -2,6 +2,12 @@
   tempo = config.services.tempo.settings;
   lokiPort = config.services.loki.configuration.server.http_listen_port;
   loopback = "127.0.0.1";
+  # Limit each backlog to two full SDK batches so outages don't crowd out the Prometheus scrape.
+  diagnosticQueue = {
+    sizer = "items";
+    queue_size = 1024;
+    num_consumers = 1;
+  };
 in {
   services = {
     tempo = {
@@ -132,8 +138,12 @@ in {
       exporters."otlp_grpc/tempo" = {
         endpoint = tempo.distributor.receivers.otlp.protocols.grpc.endpoint;
         tls.insecure = true;
+        sending_queue = diagnosticQueue;
       };
-      exporters."otlp_http/loki".endpoint = "http://${loopback}:${toString lokiPort}/otlp";
+      exporters."otlp_http/loki" = {
+        endpoint = "http://${loopback}:${toString lokiPort}/otlp";
+        sending_queue = diagnosticQueue;
+      };
       service = {
         pipelines.traces = {
           receivers = ["otlp"];
