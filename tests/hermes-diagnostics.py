@@ -19,6 +19,7 @@ for signal in ("logs", "traces"):
 Path("collector.json").write_text(json.dumps(config))
 
 marker = {"key": "gen_ai.input.messages", "value": {"stringValue": "PRIVATE_MARKER"}}
+schema_url = "https://example.invalid/PRIVATE_MARKER"
 service = {"key": "service.name", "value": {"stringValue": "hermes-gateway"}}
 attribute = {"key": "hermes.name", "value": {"stringValue": "gateway.log.warning"}}
 log = {
@@ -57,12 +58,13 @@ try:
         ("traces", "Spans", "gateway_monitoring", "spans", spans),
         ("logs", "Logs", "gateway_diagnostics", "logRecords", logs),
     ]:
-        scoped = {key: records, "scope": {"name": "PRIVATE_MARKER", "version": "PRIVATE_MARKER", "attributes": [marker]}}
+        instrumentation = {"name": "PRIVATE_MARKER", "version": "PRIVATE_MARKER", "attributes": [marker]}
+        scoped = {key: records, "scope": instrumentation, "schemaUrl": schema_url}
         tag = {"key": "telemetry.scope", "value": {"stringValue": scope}}
         wrong_service = {"key": "service.name", "value": {"stringValue": "unrelated"}}
         wrong_scope = {"key": "telemetry.scope", "value": {"stringValue": "unrelated"}}
         cases = ([service, tag, marker], [service], [tag], [wrong_service, tag], [service, wrong_scope])
-        resources = [{"resource": {"attributes": attrs}, f"scope{kind}": [scoped]} for attrs in cases]
+        resources = [{"resource": {"attributes": attrs}, f"scope{kind}": [scoped], "schemaUrl": schema_url} for attrs in cases]
         client.request("POST", f"/v1/{signal}", json.dumps({f"resource{kind}": resources}), {"Content-Type": "application/json"})
         response = client.getresponse()
         assert response.status == 200, response.read()
@@ -77,7 +79,8 @@ for signal, kind, key in [("traces", "Spans", "spans"), ("logs", "Logs", "logRec
     batches = [batch for line in text.splitlines() for batch in json.loads(line)[f"resource{kind}"]]
     for batch in batches:
         assert {entry["key"] for entry in batch["resource"]["attributes"]} == {"service.name", "telemetry.scope"}
-        assert all(not group.get("scope") for group in batch[f"scope{kind}"])
+        assert not batch.get("schemaUrl")
+        assert all(not group.get("scope") and not group.get("schemaUrl") for group in batch[f"scope{kind}"])
     retained = [item for batch in batches for group in batch[f"scope{kind}"] for item in group[key]]
     if signal == "traces":
         assert sorted(item["name"] for item in retained) == ["hermes.cron_execution", "hermes.gateway_health"], retained

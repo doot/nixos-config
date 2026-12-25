@@ -58,7 +58,9 @@ in {
       processors."transform/hermes" = let
         metadata = [
           ''keep_keys(resource.attributes, ["service.name", "service.instance.id", "telemetry.scope"])''
+          ''set(resource.schema_url, "")''
           ''keep_keys(scope.attributes, [])''
+          ''set(scope.schema_url, "")''
           ''set(scope.name, "")''
           ''set(scope.version, "")''
         ];
