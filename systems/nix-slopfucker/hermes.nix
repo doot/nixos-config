@@ -259,9 +259,14 @@ in {
       hermesCfg = config.services.hermes-agent;
       copilotSrc = "${inputs.hermes-labs-plugins}/github-copilot";
       copilotEtc = "hermes/plugins/github-copilot";
+      # Some nixpkgs revisions pin insecure pnpm 11.27.0 for both Karakeep and its dependency fetcher.
+      karakeep = pkgs.karakeep.override (args:
+        lib.optionalAttrs (args ? pnpm_11_27_0) {
+          pnpm_11_27_0 = pkgs.pnpm_11;
+        });
       # The CLI is self-contained; Hermes does not need Karakeep's web server and workers.
-      karakeepCli = pkgs.runCommand "karakeep-cli-${pkgs.karakeep.version}" {nativeBuildInputs = [pkgs.makeWrapper];} ''
-        install -Dm444 ${pkgs.karakeep}/lib/karakeep/apps/cli/dist/index.mjs "$out/lib/karakeep.mjs"
+      karakeepCli = pkgs.runCommand "karakeep-cli-${karakeep.version}" {nativeBuildInputs = [pkgs.makeWrapper];} ''
+        install -Dm444 ${karakeep}/lib/karakeep/apps/cli/dist/index.mjs "$out/lib/karakeep.mjs"
         makeWrapper ${lib.getExe pkgs.nodejs-slim} "$out/bin/karakeep" \
           --set XDG_CONFIG_HOME ${karakeepConfigHome} \
           --unset KARAKEEP_API_KEY \
@@ -270,7 +275,7 @@ in {
         mkdir -p "$out/share/hermes/skills/karakeep"
         "$out/bin/karakeep" skill > "$out/share/hermes/skills/karakeep/SKILL.md"
       '';
-      karakeepMcp = pkgs.callPackage ./karakeep-mcp.nix {};
+      karakeepMcp = pkgs.callPackage ./karakeep-mcp.nix {inherit karakeep;};
       # Only the MCP subprocess needs the CLI's mounted key in its environment.
       startKarakeepMcp = pkgs.writeShellScript "karakeep-mcp" ''
         set -eu
