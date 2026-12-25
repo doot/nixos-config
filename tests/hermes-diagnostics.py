@@ -21,8 +21,14 @@ Path("collector.json").write_text(json.dumps(config))
 marker = {"key": "gen_ai.input.messages", "value": {"stringValue": "PRIVATE_MARKER"}}
 service = {"key": "service.name", "value": {"stringValue": "hermes-gateway"}}
 attribute = {"key": "hermes.name", "value": {"stringValue": "gateway.log.warning"}}
-log = {"body": {"stringValue": "gateway diagnostic"}, "attributes": [attribute, marker]}
-span = {"traceId": "a" * 32, "spanId": "b" * 16, "attributes": [marker]}
+log = {
+    "body": {"stringValue": "gateway diagnostic"},
+    "severityNumber": 13,
+    "severityText": "PRIVATE_MARKER",
+    "eventName": "PRIVATE_MARKER",
+    "attributes": [attribute, marker, dict(marker, key="hermes.severity")],
+}
+span = {"traceId": "a" * 32, "spanId": "b" * 16, "traceState": "vendor=PRIVATE_MARKER", "attributes": [marker]}
 spans = []
 for event in ("gateway_health", "cron_execution"):
     kind_attr = {"key": "hermes.event", "value": {"stringValue": event}}
@@ -51,7 +57,7 @@ try:
         ("traces", "Spans", "gateway_monitoring", "spans", spans),
         ("logs", "Logs", "gateway_diagnostics", "logRecords", logs),
     ]:
-        scoped = {key: records, "scope": {"attributes": [marker]}}
+        scoped = {key: records, "scope": {"name": "PRIVATE_MARKER", "version": "PRIVATE_MARKER", "attributes": [marker]}}
         tag = {"key": "telemetry.scope", "value": {"stringValue": scope}}
         wrong_service = {"key": "service.name", "value": {"stringValue": "unrelated"}}
         wrong_scope = {"key": "telemetry.scope", "value": {"stringValue": "unrelated"}}
@@ -71,13 +77,16 @@ for signal, kind, key in [("traces", "Spans", "spans"), ("logs", "Logs", "logRec
     batches = [batch for line in text.splitlines() for batch in json.loads(line)[f"resource{kind}"]]
     for batch in batches:
         assert {entry["key"] for entry in batch["resource"]["attributes"]} == {"service.name", "telemetry.scope"}
-        assert all(not group.get("scope", {}).get("attributes") for group in batch[f"scope{kind}"])
+        assert all(not group.get("scope") for group in batch[f"scope{kind}"])
     retained = [item for batch in batches for group in batch[f"scope{kind}"] for item in group[key]]
     if signal == "traces":
         assert sorted(item["name"] for item in retained) == ["hermes.cron_execution", "hermes.gateway_health"], retained
         for item in retained:
+            assert not item.get("traceState"), item
             (event,) = item["attributes"]
             assert event["key"] == "hermes.event" and item["name"] == "hermes." + event["value"]["stringValue"]
     else:
         (diagnostic,) = retained
+        assert diagnostic["severityNumber"] == log["severityNumber"], diagnostic
+        assert not diagnostic.get("severityText") and not diagnostic.get("eventName"), diagnostic
         assert diagnostic["body"] == log["body"] and diagnostic["attributes"] == [attribute], diagnostic

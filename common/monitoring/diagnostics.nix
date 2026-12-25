@@ -59,6 +59,8 @@ in {
         metadata = [
           ''keep_keys(resource.attributes, ["service.name", "service.instance.id", "telemetry.scope"])''
           ''keep_keys(scope.attributes, [])''
+          ''set(scope.name, "")''
+          ''set(scope.version, "")''
         ];
         keep = context: keys: ''keep_keys(${context}.attributes, ${builtins.toJSON (map (k: "hermes.${k}") keys)})'';
       in {
@@ -66,11 +68,14 @@ in {
         log_statements =
           metadata
           ++ [
-            (keep "log" ["name" "subsystem" "error_class" "error_code" "platform" "old_state" "new_state" "version" "severity"])
+            ''set(log.severity_text, "")''
+            ''set(log.event_name, "")''
+            (keep "log" ["name" "subsystem" "error_class" "error_code" "platform" "old_state" "new_state" "version"])
           ];
         trace_statements =
           metadata
           ++ [
+            ''set(span.trace_state, "")''
             (keep "span" [
               "event"
               "name"
