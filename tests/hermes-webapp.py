@@ -143,9 +143,10 @@ assert acl == [*expected, ("deny", "all")], acl
 
 assert len(otlp_blocks) == 1 and "ssl_certificate " in otlp_blocks[0], "Expected one HTTPS-only OTLP vhost"
 gateway_acl = f"allow {SETTINGS['gatewayIP']};"
-receiver = f"http://{SETTINGS['receiver']}/v1/metrics"
 assert gateway_acl in otlp_blocks[0], "Missing gateway IP restriction"
-assert SETTINGS["receiver"].startswith("127.0.0.1:") and f"proxy_pass {receiver};" in otlp_blocks[0]
+assert SETTINGS["receiver"].startswith("127.0.0.1:")
+for signal in ("metrics", "logs", "traces"):
+    assert f"proxy_pass http://{SETTINGS['receiver']}/v1/{signal};" in otlp_blocks[0]
 otlp = otlp_blocks[0].replace(gateway_acl, "allow 127.0.0.1;").replace(SETTINGS["receiver"], f"127.0.0.1:{backend.server_port}")
 rewritten = []
 for block in [*webapp_blocks, otlp]:
@@ -225,21 +226,26 @@ with (ROOT / "process.log").open("w") as log:
                 time.sleep(0.02)
         else:
             raise AssertionError("nginx did not start")
-        metrics = "/v1/metrics"
         point = {"timeUnixNano": str(time.time_ns()), "asInt": "1"}
         metric = {"name": "hermes.gateway.up", "gauge": {"dataPoints": [point]}}
-        payload = json.dumps({"resourceMetrics": [{"scopeMetrics": [{"metrics": [metric]}]}]}).encode().ljust(256 * 1024, b" ")
-        status, headers, body = _request(metrics, {"Content-Type": "application/json"}, host=OTLP_HOST, method="POST", body=payload)
-        assert status == 200 and headers["X-Upstream-Path"] == metrics and body == payload, status
-        assert headers["X-Upstream-Content-Type"] == "application/json"
-        assert _request(metrics, host=OTLP_HOST, method="POST", source="127.0.0.2")[0] == 403
-        for method in ("GET", "PUT"):
-            assert _request(metrics, host=OTLP_HOST, method=method)[0] == 403, method
-        # nginx rejects an oversized Content-Length before the client finishes sending the body.
-        assert _request(metrics, {"Content-Length": str(len(payload) + 1)}, host=OTLP_HOST, method="POST")[0] == 413
-        for path in ("/v1/traces", "/v1/logs", metrics + "/"):
-            assert _request(path, host=OTLP_HOST, method="POST")[0] == 404, path
-        print("PASS: OTLP metrics forwarding, source and method restrictions, body limit and fallback")
+        otlp_payloads = {
+            "metrics": {"resourceMetrics": [{"scopeMetrics": [{"metrics": [metric]}]}]},
+            "logs": {"resourceLogs": [{"scopeLogs": [{"logRecords": [{"body": {"stringValue": "gateway diagnostic"}}]}]}]},
+            "traces": {"resourceSpans": [{"scopeSpans": [{"spans": [{"name": "hermes.gateway_health", "traceId": "a" * 32, "spanId": "b" * 16}]}]}]},
+        }
+        for signal, envelope in otlp_payloads.items():
+            path = f"/v1/{signal}"
+            payload = json.dumps(envelope).encode().ljust(256 * 1024, b" ")
+            status, headers, body = _request(path, {"Content-Type": "application/json"}, host=OTLP_HOST, method="POST", body=payload)
+            assert status == 200 and headers["X-Upstream-Path"] == path and body == payload, (path, status)
+            assert headers["X-Upstream-Content-Type"] == "application/json"
+            assert _request(path, host=OTLP_HOST, method="POST", source="127.0.0.2")[0] == 403
+            for method in ("GET", "PUT"):
+                assert _request(path, host=OTLP_HOST, method=method)[0] == 403, method
+            assert _request(path, {"Content-Length": str(len(payload) + 1)}, host=OTLP_HOST, method="POST")[0] == 413
+            assert _request(path + "/", host=OTLP_HOST, method="POST")[0] == 404
+        assert _request("/v1/profiles", host=OTLP_HOST, method="POST")[0] == 404
+        print("PASS: OTLP signal forwarding, source and method restrictions, body limit and fallback")
 
         status, _, _ = _request("/api/auth/me")
         assert status == 401, f"Independent password gate missing: anonymous request returned {status}"
