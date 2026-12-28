@@ -26,7 +26,7 @@ runs:
             or error("CI setting \($name) differs from flake.nix");
           check("substituters") and check("trusted-public-keys")
         '
-    - name: Check Hestia build and GC pins
+    - name: Check Hestia action and binary versions
       shell: bash
       run: |
         yq -e '
