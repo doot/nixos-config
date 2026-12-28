@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from ipaddress import IPv4Network, ip_network
 from pathlib import Path
 
 from hermes_cli.observability.shared_metrics_consent import consent_state
@@ -131,6 +132,15 @@ servers = [match.group(0) for match in re.finditer(r"(?ms)^([ \t]*)server \{\n.*
 webapp_blocks = [s for s in servers if re.search(rf"server_name\s+{re.escape(HOST)}[ ;]", s)]
 otlp_blocks = [s for s in servers if re.search(rf"server_name\s+{re.escape(OTLP_HOST)}[ ;]", s)]
 assert len(webapp_blocks) == 2, f"Expected both Hermes webapp vhosts, found {len(webapp_blocks)}"
+(webapp_tls,) = (block for block in webapp_blocks if "ssl_certificate " in block)
+netbird = IPv4Network(SETTINGS["netbirdCidr"])
+assert netbird.prefixlen == 16, netbird
+local_cidrs = SETTINGS["localClientCidrs"]
+assert not any(netbird.overlaps(ip_network(cidr)) for cidr in local_cidrs), "NetBird must stay outside the shared client ranges"
+acl = re.findall(r"(?m)^\s*(allow|deny)\s+([^;]+);", webapp_tls)
+expected = [("allow", cidr) for cidr in [*local_cidrs, str(netbird)]]
+assert acl == [*expected, ("deny", "all")], acl
+
 assert len(otlp_blocks) == 1 and "ssl_certificate " in otlp_blocks[0], "Expected one HTTPS-only OTLP vhost"
 gateway_acl = f"allow {SETTINGS['gatewayIP']};"
 receiver = f"http://{SETTINGS['receiver']}/v1/metrics"

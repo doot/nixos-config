@@ -19,6 +19,7 @@
     # WebSocket ticket, so discard them all.
     error_log /dev/null;
     access_log /var/log/nginx/hermes-webapp.access.log hermes_webapp;
+    ${config.lib.alloy.nginxJournalLog or ""}
   '';
 in {
   users.groups.${tunnelGroup} = {};
@@ -101,7 +102,7 @@ in {
       # The automatic redirect server cannot inherit this vhost's log policy.
       onlySSL = true;
       unixSocket = socket;
-      allowAddresses = network.localClientCidrs;
+      allowAddresses = network.localClientCidrs ++ [network.netbirdCidr];
       replaceForwardedHeaders = true;
       extraLocations."/api/audio/".return = "403";
       extraConfig = ''

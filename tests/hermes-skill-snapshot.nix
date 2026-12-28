@@ -14,7 +14,7 @@ in
     pkgs.runCommand "hermes-skill-snapshot" {
       nativeBuildInputs = [
         pkgs.systemd
-        (cfg.package.python.withPackages (ps: [ps.packaging ps.psutil ps.python-dotenv ps.ruamel-yaml]))
+        (cfg.package.python.withPackages (ps: [ps.packaging ps.psutil ps.pydantic ps.python-dotenv ps.ruamel-yaml]))
       ];
       PYTHONPATH = inputs.hermes-agent.outPath;
     } ''

@@ -6,7 +6,12 @@
   ...
 }: let
   cfg = config.roles.alloy;
+  inherit (config.services) nginx;
   net = import ../../common/network.nix;
+  logPaths = ["/var/log/{**/*.log,messages,syslog}"] ++ cfg.extraLogPaths;
+  sensitiveLogs = "*{access,auth,secure}{,.*,-*,_*}";
+  exclusions = "/**/{audit/**,journal/**,private/**,nginx/**,${sensitiveLogs}}";
+  fileTarget = path: ''{ __path__ = ${builtins.toJSON path}, __path_exclude__ = "${exclusions}" }'';
 in {
   options.roles.alloy = {
     enable =
@@ -15,6 +20,11 @@ in {
         default = true;
       };
     withSyslogListener = lib.mkEnableOption "Whether to enable the alloy syslog listener (opens port) ";
+    extraLogPaths = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "/.+");
+      default = [];
+      description = "Absolute globs for additional readable text logs. Gitleaks does not anonymize paths or addresses.";
+    };
     alloyPort = lib.mkOption {
       type = lib.types.port;
       default = 3030;
@@ -54,21 +64,46 @@ in {
         cfg.syslogPort # syslog listen port
       ];
 
+    systemd.services.nginx = lib.mkIf nginx.enable {
+      serviceConfig = {
+        LogRateLimitIntervalSec = "1s";
+        LogRateLimitBurst = 10000;
+      };
+    };
+
+    lib.alloy.nginxJournalLog = "access_log syslog:server=unix:/run/systemd/journal/dev-log,nohostname,tag=nginx_access journal_access;";
+    services.nginx.commonHttpConfig = lib.mkIf nginx.enable ''
+      log_format journal_access escape=json
+        '{"event":"nginx_access","vhost":"$server_name","method":"$request_method",'
+        '"path":"$uri","status":"$status","bytes":$body_bytes_sent,"seconds":$request_time}';
+      # An explicit destination replaces nginx's implicit local access log.
+      access_log /var/log/nginx/access.log combined;
+      ${config.lib.alloy.nginxJournalLog}
+    '';
+
     environment.etc."alloy/config.alloy".text = ''
-      local.file_match "local_files" {
-        path_targets = [{"__path__" = "/var/log/*.log"}]
-        sync_period = "5s"
-      }
       loki.source.file "log_scrape" {
-        targets    = local.file_match.local_files.targets
+        targets = [${lib.concatMapStringsSep ", " fileTarget (lib.unique logPaths)}]
+        file_match {
+          enabled = true
+          sync_period = "5s"
+        }
         forward_to = [loki.process.filter_logs.receiver]
         tail_from_end = true
       }
       loki.process "filter_logs" {
+        stage.static_labels {
+          values = { host = "${hostname}", job = "file" }
+        }
         stage.drop { source = ""
           expression  = ".*Connection closed by authenticating user root"
           drop_counter_reason = "noisy"
         }
+        forward_to = [loki.secretfilter.logs.receiver]
+      }
+      loki.secretfilter "logs" {
+        rate = 1.0
+        redact_percent = 100
         forward_to = [loki.write.grafana_loki.receiver]
       }
       loki.write "grafana_loki" {
@@ -90,7 +125,7 @@ in {
       loki.source.journal "journal" {
         max_age       = "12h0m0s"
         relabel_rules = discovery.relabel.journal.rules
-        forward_to    = [loki.write.grafana_loki.receiver]
+        forward_to    = [loki.secretfilter.logs.receiver]
         labels        = {
           host = "${hostname}",
           job  = "systemd-journal",
@@ -116,7 +151,7 @@ in {
             }
           }
 
-          forward_to = [loki.write.grafana_loki.receiver]
+          forward_to = [loki.secretfilter.logs.receiver]
           relabel_rules = loki.relabel.syslog.rules
         }
       ''}
