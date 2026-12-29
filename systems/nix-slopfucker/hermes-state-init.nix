@@ -66,6 +66,7 @@ in {
         ${lib.getExe (import ./hermes-migrate-skills.nix {inherit pkgs;})}
         rm -f ${lib.escapeShellArg "${cfg.stateDir}/.hermes/.container-mode"}
       )
+      ${import ./hermes-seed-composer.nix "${(common.effectivePackage cfg).hermesVenv}/bin/python3 -I"}
     '';
   };
 }
