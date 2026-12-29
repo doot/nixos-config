@@ -135,11 +135,32 @@ class LifecycleRegression(unittest.TestCase):
                 self.assertIn(f"table {family} {table} {{", rules)
         self.assertIn("iptables", Path(POLICY["legacyStop"]).read_text())
 
+    def test_nftables_unit_command_formats(self):
+        """Check both command formats regardless of the pinned nixpkgs revision."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rules = root / "rules.nft"
+            manifest = root / "deletions.nft"
+            save = root / "save-deletions"
+            rules.write_text("table inet example {}\n")
+            manifest.write_text("delete table inet example\n")
+            copy_args = shlex.join([str(manifest), RUNTIME_DELETIONS_PATH])
+            save.write_text(f"#!/bin/sh\ncp {copy_args}\n")
+
+            rules_path = shlex.quote(str(rules))
+            self.assertEqual(expanded_rules(rules_path), rules.read_text())
+            self.assertEqual(expanded_rules(f"/bin/nft -f {rules_path}"), rules.read_text())
+            self.assertEqual(saved_deletions(shlex.quote(str(save))), manifest.read_text())
+            self.assertEqual(saved_deletions(f"/bin/cp {copy_args}"), manifest.read_text())
+
     def test_reload_includes_saved_deletions(self):
         """Apply both generations' deletion manifests when the rules change."""
         previous = saved_deletions(POLICY["ExecStartPost"])
         self.assertIn("delete table inet hermes-confinement", previous)
-        reloaded = expanded_rules(POLICY["changedFixture"], previous)
+        retired = "table inet retired\ndelete table inet retired\n"
+        self.assertNotIn(retired, expanded_rules(POLICY["changedFixture"]))
+        reloaded = expanded_rules(POLICY["changedFixture"], f"{previous}\n{retired}")
+        self.assertEqual(reloaded.count(retired), 1)
         self.assertEqual(reloaded.count("delete table inet hermes-confinement"), 2)
 
 
