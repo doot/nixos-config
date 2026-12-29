@@ -259,6 +259,14 @@ in {
       hermesCfg = config.services.hermes-agent;
       copilotSrc = "${inputs.hermes-labs-plugins}/github-copilot";
       copilotEtc = "hermes/plugins/github-copilot";
+      # MCP 1.30 adds issuer to the stored client (NixOS/nixpkgs#609134).
+      mcpNixos = pkgs.mcp-nixos.override {
+        python3Packages = pkgs.python3Packages.overrideScope (final: prev: {
+          fastmcp = prev.fastmcp.overridePythonAttrs (old: {
+            patches = (old.patches or []) ++ lib.optional (old.version == "3.4.7" && final.mcp.version == "1.30.0") ./fastmcp-issuer.patch;
+          });
+        });
+      };
       # The CLI is self-contained; Hermes does not need Karakeep's web server and workers.
       karakeepCli = pkgs.runCommand "karakeep-cli-${pkgs.karakeep.version}" {nativeBuildInputs = [pkgs.makeWrapper];} ''
         install -Dm444 ${pkgs.karakeep}/lib/karakeep/apps/cli/dist/index.mjs "$out/lib/karakeep.mjs"
@@ -343,7 +351,7 @@ in {
         btop
         dig
         iperf3
-        mcp-nixos
+        mcpNixos
         shellcheck
         lua-language-server
         basedpyright
@@ -589,7 +597,7 @@ in {
             sampling.enabled = false;
           };
           nixos = {
-            command = "${pkgs.mcp-nixos}/bin/mcp-nixos";
+            command = lib.getExe mcpNixos;
             args = ["--"];
           };
           # TODO: Re-enable after memory issues are sorted out. Each spawned process consumes 4-8 GB of memory, even before it does anything...

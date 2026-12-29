@@ -15,7 +15,12 @@
     podman-compose
     python3
     awww
-    waypaper
+    # The source packaged as 2.8 still reports 2.7 (NixOS/nixpkgs#607469).
+    (waypaper.overrideAttrs (old:
+      lib.optionalAttrs (old.version == "2.8") {
+        inherit (waypaper) src;
+        version = "2.7";
+      }))
     wl-clipboard
     wofi
     unstable-small.immich-cli

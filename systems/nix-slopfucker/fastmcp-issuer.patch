@@ -1,0 +1,10 @@
+--- a/tests/server/auth/test_oauth_proxy_storage.py
++++ b/tests/server/auth/test_oauth_proxy_storage.py
+@@ -205,6 +205,7 @@
+                 "client_secret": None,
+                 "client_id_issued_at": None,
+                 "client_secret_expires_at": None,
++                "issuer": None,
+                 "allowed_redirect_uri_patterns": None,
+                 "cimd_document": None,
+                 "cimd_fetched_at": None,
