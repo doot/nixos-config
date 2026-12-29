@@ -166,6 +166,10 @@
     checks.x86_64-linux = {
       homelab-tools = toolsConfig.outputs.homelab-tools-tests;
       jellyfin-source = self.nixosConfigurations.${host_nmd}.config.services.jellyfin.package.src;
+      nixos-changelog = import ./tests/nixos-changelog.nix {
+        inherit inputs;
+        host = self.nixosConfigurations.${host_nmd};
+      };
       neovim-nmd = self.nixosConfigurations.${host_nmd}.config.programs.neovim.finalPackage;
       neovim-role = import ./tests/neovim-role.nix {host = self.nixosConfigurations.${host_slop};};
       neovim-treesitter = import ./tests/neovim-treesitter.nix {host = self.nixosConfigurations.${host_slop};};
