@@ -14,6 +14,7 @@
   otlp_http_port = 4318;
   # OpenTelemetry SDK convention; the collector requires an endpoint.
   otel_prometheus_exporter_port = 9464;
+  collectorMemoryMiB = 192;
 
   nsf_fqdn = network.hosts.nix-shitfucker.fqdn;
   sh_fqdn = network.hosts.synology.fqdn;
@@ -51,7 +52,7 @@ in {
 
       opentelemetry-collector.serviceConfig = {
         SupplementaryGroups = lib.mkForce [];
-        MemoryMax = "192M";
+        MemoryMax = "${toString collectorMemoryMiB}M";
       };
 
       # Explicitly add an EnvironmentFile to the pihole-exporter systemd unit as the module does not provide a way to do this natively
@@ -136,6 +137,11 @@ in {
       enable = true;
       settings = {
         receivers.otlp.protocols.http.endpoint = "127.0.0.1:${toString otlp_http_port}";
+        # Leave room for non-heap memory and requests decoded between checks.
+        processors.memory_limiter = {
+          check_interval = "1s";
+          limit_mib = builtins.div collectorMemoryMiB 2;
+        };
         exporters.prometheus = {
           endpoint = "127.0.0.1:${toString otel_prometheus_exporter_port}";
           # Drop stale gauges even when the collector itself remains reachable.
@@ -145,6 +151,7 @@ in {
           telemetry.metrics.level = "none";
           pipelines.metrics = {
             receivers = ["otlp"];
+            processors = ["memory_limiter"];
             exporters = ["prometheus"];
           };
         };

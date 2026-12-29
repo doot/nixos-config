@@ -10,8 +10,8 @@
 
   # Bound the backlog during backend outages so the Collector can still serve Prometheus.
   diagnosticQueue = {
-    sizer = "items";
-    queue_size = 1024;
+    sizer = "bytes";
+    queue_size = 4 * 1024 * 1024;
     num_consumers = 1;
   };
 in {
@@ -66,10 +66,12 @@ in {
       service.pipelines = {
         traces = {
           receivers = ["otlp"];
+          processors = ["memory_limiter"];
           exporters = ["otlp_grpc/tempo"];
         };
         logs = {
           receivers = ["otlp"];
+          processors = ["memory_limiter"];
           exporters = ["otlp_http/loki"];
         };
       };

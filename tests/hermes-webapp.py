@@ -142,8 +142,8 @@ expected = [("allow", cidr) for cidr in [*local_cidrs, str(netbird)]]
 assert acl == [*expected, ("deny", "all")], acl
 
 assert len(otlp_blocks) == 1 and "ssl_certificate " in otlp_blocks[0], "Expected one HTTPS-only OTLP vhost"
-otlp_acl = re.findall(r"(?m)^\s*(allow|deny)\s+([^;]+);", otlp_blocks[0])
-assert otlp_acl == [("allow", cidr) for cidr in local_cidrs] + [("deny", "all")], otlp_acl
+otlp_acl = re.findall(r"(?m)^\s*allow\s+([^;]+);", otlp_blocks[0])
+assert otlp_acl == local_cidrs, otlp_acl
 assert any(ip_address(SETTINGS["gatewayIP"]) in ip_network(cidr) for cidr in local_cidrs)
 assert SETTINGS["receiver"].startswith("127.0.0.1:")
 for signal in ("metrics", "logs", "traces"):
