@@ -336,18 +336,15 @@ in {
           ];
         }
         {
-          job_name = "hermes";
+          job_name = "otlp";
           static_configs = [{targets = [collector.exporters.prometheus.endpoint];}];
-          sample_limit = 64;
+          # The scheduler alert selects job="hermes". Keep the OTLP service name in exported_job.
           metric_relabel_configs = [
             {
-              source_labels = ["__name__"];
-              action = "keep";
-              regex = "hermes_gateway_up|hermes_cron_.*";
-            }
-            {
-              action = "labelkeep";
-              regex = "__name__|job|instance|exported_instance|service_version|hermes_supervision_mode";
+              source_labels = ["exported_job"];
+              regex = "hermes-gateway";
+              target_label = "job";
+              replacement = "hermes";
             }
           ];
         }
@@ -432,7 +429,7 @@ in {
         name = "otlp";
         onlySSL = true;
         proxyRoot = false;
-        allowAddresses = [network.hosts.nix-slopfucker.ip];
+        allowAddresses = network.localClientCidrs;
         extraLocations = lib.genAttrs ["= /v1/metrics" "= /v1/logs" "= /v1/traces"] (location: {
           proxyPass = "http://${collector.receivers.otlp.protocols.http.endpoint}${lib.removePrefix "= " location}";
           extraConfig = ''

@@ -16,6 +16,6 @@ in
       COLLECTOR_CONFIG = builtins.toJSON collector;
     } ''
       ${config.systemd.services.tempo.serviceConfig.ExecStart} -config.verify=true
-      python ${./hermes-diagnostics.py}
+      python ${./otlp.py}
       touch "$out"
     ''

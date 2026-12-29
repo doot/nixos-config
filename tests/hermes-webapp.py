@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from ipaddress import IPv4Network, ip_network
+from ipaddress import IPv4Network, ip_address, ip_network
 from pathlib import Path
 
 from hermes_cli.observability.shared_metrics_consent import consent_state
@@ -142,12 +142,13 @@ expected = [("allow", cidr) for cidr in [*local_cidrs, str(netbird)]]
 assert acl == [*expected, ("deny", "all")], acl
 
 assert len(otlp_blocks) == 1 and "ssl_certificate " in otlp_blocks[0], "Expected one HTTPS-only OTLP vhost"
-gateway_acl = f"allow {SETTINGS['gatewayIP']};"
-assert gateway_acl in otlp_blocks[0], "Missing gateway IP restriction"
+otlp_acl = re.findall(r"(?m)^\s*(allow|deny)\s+([^;]+);", otlp_blocks[0])
+assert otlp_acl == [("allow", cidr) for cidr in local_cidrs] + [("deny", "all")], otlp_acl
+assert any(ip_address(SETTINGS["gatewayIP"]) in ip_network(cidr) for cidr in local_cidrs)
 assert SETTINGS["receiver"].startswith("127.0.0.1:")
 for signal in ("metrics", "logs", "traces"):
     assert f"proxy_pass http://{SETTINGS['receiver']}/v1/{signal};" in otlp_blocks[0]
-otlp = otlp_blocks[0].replace(gateway_acl, "allow 127.0.0.1;").replace(SETTINGS["receiver"], f"127.0.0.1:{backend.server_port}")
+otlp = otlp_blocks[0].replace(SETTINGS["receiver"], f"127.0.0.1:{backend.server_port}")
 rewritten = []
 for block in [*webapp_blocks, otlp]:
     tls = "ssl_certificate " in block
