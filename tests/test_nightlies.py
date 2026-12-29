@@ -29,6 +29,7 @@ class Nightlies(unittest.TestCase):
             return subprocess.check_output([*self.command, *profiles, str(limit)], input=diff, text=True)
 
     def test_mixed_update(self) -> None:
+        """Keep ordinary rows in source order above the grouped WezTerm changes."""
         regular = f"""{PROFILES}Version changes:
 [U.]  #1  immich                   3.4.3 -> 4.0.0
 [U*]  #2  immich-cli               3.4.3 -> 4.0.0
@@ -45,6 +46,7 @@ class Nightlies(unittest.TestCase):
         self.assertEqual(self._format(regular + wezterm + added + CLOSURE, {"wezterm": OLD}, {"wezterm": NEW}), regular + added + grouped + CLOSURE)
 
     def test_only_nightly_versions(self) -> None:
+        """Report both families without leaving an empty version heading."""
         diff = f"""{PROFILES}Version changes:
 [D*]  #01  neovim            37e2ee4 -> 4fe31d8
 [D.]  #02  neovim-unwrapped  37e2ee4 -> 4fe31d8
@@ -62,6 +64,7 @@ WezTerm: {OLD} -> {NEW}
         self.assertEqual(self._format(diff, {"wezterm": OLD, "neovim": "37e2ee4"}, {"wezterm": NEW, "neovim": "4fe31d8"}), expected)
 
     def test_neovim_revisions_reported_as_add_remove_pairs(self) -> None:
+        """Pair additions and removals when nvd leaves the revision in the package name."""
         for new, added in [("4fe31d8", "neovim-unwrapped  4fe31d8"), ("b309885", "neovim-unwrapped-b309885  <none>")]:
             with self.subTest(new=new):
                 diff = f"""{PROFILES}Added packages:
@@ -79,6 +82,7 @@ Neovim: d7178fb -> {new}
                 self.assertEqual(self._format(diff, {"neovim": "d7178fb"}, {"neovim": new}), expected)
 
     def test_grammar_list_wraps_between_packages(self) -> None:
+        """Wrap grammar names without splitting labels or repeating the version change."""
         names = [f"tree-sitter-{lang}-neovim" for lang in ("c", "diff", "lua", "markdown", "markdown_inline", "query", "vim", "vimdoc")]
         rows = [f"[D.]  #{i}  {name}  37e2ee4 -> 4fe31d8" for i, name in enumerate(names, 1)]
         diff = "\n".join(["Version changes:", *rows, CLOSURE])
@@ -117,6 +121,7 @@ Neovim: d7178fb -> {new}
                 self.assertEqual(int(notice.split()[1]), len(full.encode()) - len(kept.encode()))
 
     def test_no_matching_nightlies(self) -> None:
+        """Preserve stable versions, mixed versions and unrelated packages verbatim."""
         diff = f"""{PROFILES}Version changes:
 [U*]  #1  neovim          0.11.5 -> 0.12.0
 [U.]  #2  wezterm         20240203-110809-5046fc22 -> 20240203-110810-5046fc23
@@ -128,6 +133,7 @@ Neovim: d7178fb -> {new}
         self.assertEqual(self._format(diff, {"wezterm": OLD, "neovim": "37e2ee4"}, {"wezterm": NEW, "neovim": "4fe31d8"}), diff)
 
     def test_unverified_transitions_stay_prominent(self) -> None:
+        """Require matching manifests in both generations before grouping rows."""
         diff = PROFILES + f"Version changes:\n[U*]  #1  neovim  1234567 -> 3456789\n{CLOSURE}"
         for old, new in [
             (None, {"neovim": "3456789"}),
@@ -139,6 +145,7 @@ Neovim: d7178fb -> {new}
                 self.assertEqual(self._format(diff, old, new), diff)
 
     def test_incomplete_diff_is_not_truncated(self) -> None:
+        """Keep the last package row when the closure summary is missing."""
         diff = PROFILES + f"Version changes:\n[U*]  #1  wezterm  {OLD} -> {NEW}"
         self.assertEqual(self._format(diff, {"wezterm": OLD}, {"wezterm": NEW}), diff)
 

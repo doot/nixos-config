@@ -7,6 +7,7 @@ import http.server
 import json
 import os
 import re
+import secrets
 import shlex
 import socket
 import socketserver
@@ -17,11 +18,12 @@ import threading
 import time
 from ipaddress import IPv4Network, ip_address, ip_network
 from pathlib import Path
+from typing import override
 
 from hermes_cli.observability.shared_metrics_consent import consent_state
 
 HOST = "hermes.nmd.jhauschildt.com"
-PASSWORD = "public-test-password-not-a-production-credential"
+PASSWORD = secrets.token_urlsafe(24)
 BASIC = "Basic " + base64.b64encode(f"admin:{PASSWORD}".encode()).decode()
 SETTINGS = json.loads(os.environ["TEST_CONFIG"])
 OTLP_HOST = SETTINGS["otlpHost"]
@@ -74,7 +76,8 @@ class Backend(http.server.BaseHTTPRequestHandler):
             self.send_response(101)
             self.send_header("Upgrade", "websocket")
             self.send_header("Connection", "Upgrade")
-            digest = hashlib.sha1((self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+            # RFC 6455 requires SHA-1 for the handshake, not authentication.
+            digest = hashlib.sha1((self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode(), usedforsecurity=False).digest()
             self.send_header("Sec-WebSocket-Accept", base64.b64encode(digest).decode())
             self.end_headers()
             self.close_connection = True
@@ -86,6 +89,7 @@ class Backend(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    @override
     def log_message(self, format: str, *args: object) -> None:
         """Suppress fixture request logging."""
 

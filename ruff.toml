@@ -1,0 +1,42 @@
+line-length = 160
+target-version = "py313"
+
+[per-file-target-version]
+"scripts/**/*.py" = "py314"
+
+[lint]
+extend-select = [
+    "A",
+    "ARG",
+    "B",
+    "C4",
+    "D",
+    "DTZ",
+    "E",
+    "ERA",
+    "EXE",
+    "F",
+    "I",
+    "N",
+    "PERF",
+    "RUF013",
+    "S",
+    "TC",
+    "UP",
+    "W",
+]
+
+[lint.per-file-ignores]
+"scripts/src/homelab_tools/__init__.py" = ["D104"]
+"scripts/tests/**/*.py" = ["S101"]
+"tests/**/*.py" = ["S101"]
+
+# The integration checks launch fixture commands from the Nix build environment.
+"tests/{hermes-webapp,test_hermes_firewall}.py" = ["S603", "S607"]
+"tests/otlp.py" = ["S607"]
+"tests/test_nightlies.py" = ["S603"]
+# This test parses Atom and HTML generated from local fixtures.
+"tests/changelog-inline.py" = ["S314", "S603"]
+
+[lint.pydocstyle]
+convention = "pep257"
