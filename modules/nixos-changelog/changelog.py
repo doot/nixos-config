@@ -232,8 +232,7 @@ class Changelog:
         """
         header = self.header.encode()
         rows = "\n".join(block for section in self.sections for block in section.blocks()).encode()
-        footer = self._footer()
-        full = self._join(header, rows, footer)
+        full = self._join(header, rows, self._footer())
         if len(full) < limit:
             return full
 
@@ -246,9 +245,7 @@ class Changelog:
         if budget < 0:
             raise ValueError("ntfy limit is too small for a changelog summary")
 
-        # Leave at least half the remaining space for ordinary rows. Labels can use any surplus.
-        reserved = min(len(footer) - len(compact), budget // 2)
-        preview = self._preview(max(0, budget - reserved - 1))
+        preview = self._preview(max(0, budget - 1))
         if preview:
             budget -= len(preview) + 1
         footer = self._footer(budget)

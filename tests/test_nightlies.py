@@ -89,13 +89,15 @@ Neovim: d7178fb -> {new}
         self.assertLessEqual(max(map(len, formatted.splitlines())), 100)
 
     def test_oversized_nightlies_keep_each_transition(self) -> None:
+        """Ordinary updates take priority over the optional grammar list."""
         old = {"neovim": "37e2ee4", "wezterm": OLD}
         new = {"neovim": "4fe31d8", "wezterm": NEW}
         rows = [f"[U.] #{i} tree-sitter-lang{i}-neovim 37e2ee4 -> 4fe31d8" for i in range(1, 41)]
         rows.append(f"[U*] #41 wezterm {OLD} -> {NEW}")
         limit = 1024
-        for ordinary in ([], ["[U.] #42 example 1 -> 2"]):
-            with self.subTest(ordinary=ordinary):
+        for count in (0, 16):
+            with self.subTest(ordinary=count):
+                ordinary = [f"[U.] #{i} example{i} 1 -> 2" for i in range(42, 42 + count)]
                 diff = "\n".join([PROFILES + "Version changes:", *ordinary, *rows, CLOSURE])
                 full = self._format(diff, old, new)
                 preview = self._format(diff, old, new, limit)
@@ -105,8 +107,8 @@ Neovim: d7178fb -> {new}
                 self.assertIn(f"WezTerm: {OLD} -> {NEW}", preview)
                 self.assertTrue(preview.endswith(CLOSURE))
                 self.assertIn(f"Version changes: {len(rows) + len(ordinary)} |", preview)
-                if ordinary:
-                    self.assertIn(ordinary[0], preview)
+                for row in ordinary:
+                    self.assertIn(row, preview)
                 self.assertIn("tree-sitter-lang1-neovim", preview)
                 self.assertNotIn("tree-sitter-lang40-neovim", preview)
                 lines = preview.removeprefix(PROFILES).splitlines()
