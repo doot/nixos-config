@@ -20,7 +20,7 @@
   sh_fqdn = network.hosts.synology.fqdn;
   pve_fqdn = network.hosts.proxmox.fqdn;
 in {
-  imports = [./diagnostics.nix];
+  imports = [./distributed-tracing.nix];
 
   # This is necessary since the NixOS Prometheus services does not have an easy way to set the data directory
   fileSystems."/var/lib/prometheus2/data" = {
