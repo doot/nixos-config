@@ -58,17 +58,21 @@ From the repository root:
 ```sh
 devenv shell
 jellyfin-people-images --help
-mypy --config-file scripts/pyproject.toml
-ruff check scripts/src scripts/tests
+mypy
+ruff check .
+ruff format --check .
 devenv tasks run tools:test
 devenv build outputs.homelab-tools-tests
 ```
 
-The shared `devenv-base` Python profile provides Python, uv, editable sync, and
-lint hooks. Mypy checks source and tests in strict mode. Public APIs use PEP 257
-docstrings with reST `:param:`, `:returns:`, `:raises:`, and `:ivar:` fields;
-type information stays in annotations. Outside devenv, provide the server URL
-explicitly:
+The shared `devenv-base` Python profile provides Python, uv, editable sync and
+Git hooks. Ruff checks and formats staged Python files at commit time and all
+tracked Python files during `devenv test`. Strict mypy covers `scripts/` and
+`modules/`. The uv lock check applies only to `scripts/`.
+
+Public APIs use PEP 257 docstrings with reST `:param:`, `:returns:`, `:raises:`,
+and `:ivar:` fields; type information stays in annotations. Outside devenv,
+provide the server URL explicitly:
 
 ```sh
 uv run --project scripts jellyfin-people-images --url https://jellyfin.example.com
@@ -80,3 +84,6 @@ the installed package, command entry points, and URL overrides.
 
 Add modules under `src/homelab_tools`, entry points under `[project.scripts]`,
 and tests under `tests`. Generate `uv.lock` with `uv lock --project scripts`.
+The flake can call any entry point at `${toolsConfig.outputs.homelab-tools}/bin/<name>`.
+Use a named wrapper in `scripts/devenv.nix` for host-specific defaults, as in
+`toolsConfig.outputs.jellyfin-people-images`.

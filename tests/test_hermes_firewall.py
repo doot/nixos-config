@@ -28,7 +28,10 @@ POLICY = json.loads(Path(sys.argv.pop(1)).read_text())
 
 
 class LifecycleRegression(unittest.TestCase):
+    """Check the generated firewall units and rules without starting a container."""
+
     def test_legacy_backend_switch_requires_stopped_container(self):
+        """Require a confirmed inactive container only for live migration from iptables."""
         script = POLICY["migrationCheck"]
         self.assertTrue(script, "a pre-switch check must enforce the legacy backend migration condition")
         legacy_path = "/run/current-system/etc/systemd/system/firewall.service"
@@ -84,6 +87,7 @@ class LifecycleRegression(unittest.TestCase):
             self.assertEqual(result.returncode, 0, "native-to-native updates must not require stopping the container")
 
     def test_native_nixos_owns_confinement(self):
+        """Keep confinement in a native table without changing the host forwarding policy."""
         self.assertTrue(POLICY["nativeOwnership"], "confinement must be owned by networking.nftables.tables")
         self.assertEqual(POLICY["backend"], "nftables")
         self.assertEqual(set(POLICY["tables"]), {"hermes-confinement", "nixos-fw", "nixos-nat"})
@@ -93,12 +97,14 @@ class LifecycleRegression(unittest.TestCase):
         self.assertIn('iifname "ve-hermes" jump from-container', POLICY["productionTable"]["content"])
 
     def test_stop_retains_all_managed_tables(self):
+        """Preserve active rules and the deletion manifest when the unit stops."""
         self.assertEqual(POLICY["ExecStop"], [])
         self.assertNotRegex(POLICY["unit"], r"(?m)^ExecStop=.+")
         self.assertIn("RemainAfterExit=true", POLICY["unit"])
         self.assertIn("RuntimeDirectoryPreserve=true", POLICY["unit"])
 
     def test_initial_start_is_a_container_requirement(self):
+        """Require a successful ruleset load before the container starts."""
         self.assertIn("container@hermes.service", POLICY["requiredBy"])
         self.assertIn("container@hermes.service", POLICY["before"])
         self.assertRegex(POLICY["unit"], r"(?m)^Before=.*container@hermes.service")
@@ -107,6 +113,7 @@ class LifecycleRegression(unittest.TestCase):
         self.assertEqual(POLICY["fixture"], POLICY["ExecStart"][1])
 
     def test_dns_only_input_preserves_host_initiated_replies(self):
+        """Allow DNS and replies to host connections, not arbitrary established flows."""
         content = POLICY["tables"]["hermes-confinement"]["content"]
         self.assertIn("ct state { established, related } ct direction reply accept", content)
         self.assertNotIn("ct state { established, related } accept", content)
@@ -117,6 +124,7 @@ class LifecycleRegression(unittest.TestCase):
             self.assertIn(f"iifname hf-agent {protocol} dport {{ 53 }} accept", POLICY["tables"]["nixos-fw"]["content"])
 
     def test_native_nat_and_atomic_replacement(self):
+        """Require each transaction to replace the managed NAT and filter tables."""
         self.assertIn('iifname { "hf-agent" } oifname "hf-uplink" masquerade', POLICY["tables"]["nixos-nat"]["content"])
         for key in ("fixture", "changedFixture"):
             rules = expanded_rules(POLICY[key])
@@ -139,6 +147,13 @@ def expanded_rules(path, previous=""):
 
 
 def run(*args, **kwargs):
+    """Run a fixture command without a shell.
+
+    :param args: Executable and arguments.
+    :param kwargs: Additional subprocess options.
+    :returns: Standard output.
+    :raises AssertionError: If the command exits unsuccessfully.
+    """
     result = subprocess.run(args, text=True, capture_output=True, check=False, **kwargs)
     if result.returncode:
         raise AssertionError(f"{args}: exit {result.returncode}\n{result.stderr}")
@@ -146,6 +161,14 @@ def run(*args, **kwargs):
 
 
 def probe(address, port, protocol="tcp", held=None):
+    """Check for a matching echo on a new or existing connection.
+
+    :param address: Destination IP for a new socket.
+    :param port: Destination port for a new socket.
+    :param protocol: Transport for a new socket, TCP by default.
+    :param held: Connected socket to reuse without closing it.
+    :returns: Whether the expected reply arrived before the timeout.
+    """
     family = socket.AF_INET6 if ":" in address else socket.AF_INET
     sock = held or socket.socket(family, socket.SOCK_STREAM if protocol == "tcp" else socket.SOCK_DGRAM)
     try:
@@ -162,7 +185,16 @@ def probe(address, port, protocol="tcp", held=None):
 
 
 class EchoServers:
+    """Serve the local endpoints of a disposable network namespace.
+
+    :ivar sockets: TCP listeners and UDP sockets for both address families.
+    :ivar flood_count: Datagrams counted during the ruleset replacement test.
+    :ivar stopped: Whether the worker should exit.
+    :ivar thread: Worker polling the sockets.
+    """
+
     def __init__(self):
+        """Bind the fixture ports and start the worker."""
         self.sockets = []
         self.flood_count = 0
         self.stopped = False
@@ -173,7 +205,7 @@ class EchoServers:
                     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                     if family == socket.AF_INET6:
                         sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-                    sock.bind(("::" if family == socket.AF_INET6 else "0.0.0.0", port))
+                    sock.bind(("::" if family == socket.AF_INET6 else "0.0.0.0", port))  # noqa: S104 - Isolated namespace with multiple test addresses.
                     if kind == socket.SOCK_STREAM:
                         sock.listen()
                     elif family == socket.AF_INET:
@@ -185,6 +217,10 @@ class EchoServers:
         self.thread.start()
 
     def echo(self, connection):
+        """Echo TCP data or report the source address seen after NAT.
+
+        :param connection: Accepted socket to close when the peer disconnects.
+        """
         with connection:
             connection.settimeout(5)
             try:
@@ -194,6 +230,7 @@ class EchoServers:
                 pass
 
     def serve(self):
+        """Dispatch TCP connections and preserve the destination address for UDP replies."""
         while not self.stopped:
             readable, _, _ = select.select(self.sockets, [], [], 0.05)
             for sock in readable:
@@ -208,6 +245,7 @@ class EchoServers:
                         sock.sendmsg([data], ancillary, 0, addr)
 
     def close(self):
+        """Stop the worker before closing its sockets."""
         self.stopped = True
         self.thread.join()
         for sock in self.sockets:
@@ -215,6 +253,10 @@ class EchoServers:
 
 
 def peer_worker(pipe):
+    """Run the peer in its own network namespace.
+
+    :param pipe: Parent connection for setup, requests and results.
+    """
     os.unshare(os.CLONE_NEWNET)
     pipe.send(os.getpid())
     commands = pipe.recv()
@@ -277,7 +319,20 @@ def peer_worker(pipe):
 
 
 class Peer:
+    """Control a fixture peer across the namespace boundary.
+
+    :ivar pipe: Connection to the worker.
+    :ivar process: Child that owns the peer namespace.
+    """
+
     def __init__(self, host_interface, address, v6, aliases=()):
+        """Connect the peer to the test host with a virtual Ethernet pair.
+
+        :param host_interface: Interface name on the host side.
+        :param address: IPv4 address on the peer side.
+        :param v6: IPv6 address on the peer side.
+        :param aliases: Additional IPv4 destinations routed to the peer.
+        """
         context = multiprocessing.get_context("fork")
         self.pipe, child = context.Pipe()
         self.process = context.Process(target=peer_worker, args=(child,))
@@ -307,12 +362,20 @@ class Peer:
         assert self.pipe.recv() == "ready"
 
     def ask(self, op, *args):
+        """Request a result from a live peer.
+
+        :param op: Worker operation.
+        :param args: Arguments for the operation.
+        :returns: The worker's reply.
+        :raises AssertionError: If the peer is dead or unresponsive.
+        """
         assert self.process.is_alive(), "dead peer cannot prove a firewall denial"
         self.pipe.send((op, *args))
         assert self.pipe.poll(5), f"peer timed out: {op}"
         return self.pipe.recv()
 
     def close(self):
+        """Request a clean shutdown and terminate the worker if it stalls."""
         if self.process.is_alive():
             self.pipe.send(("close",))
             self.process.join(3)
@@ -323,7 +386,10 @@ class Peer:
 
 @unittest.skipUnless(PACKETS, "pass --packets inside a disposable user/network namespace")
 class PacketRegression(unittest.TestCase):
+    """Check packet delivery in disposable namespaces, independently of systemd."""
+
     def test_packet_policy_and_lifecycle(self):
+        """Verify allowed and denied traffic across migration, reloads and failed updates."""
         # Refuse to touch a populated/production namespace, even when run as root.
         links = json.loads(run("ip", "-j", "link", "show"))
         self.assertEqual([link["ifname"] for link in links], ["lo"])
