@@ -26,13 +26,15 @@ runs:
             or error("CI setting \($name) differs from flake.nix");
           check("substituters") and check("trusted-public-keys")
         '
-    - name: Check Hestia binary version
+    - name: Check Hestia action and binary versions
       shell: bash
       run: |
         yq -e '
-          .runs.steps[] | select(.uses == "Mic92/hestia@*") |
-          [(.uses | line_comment), .with.version] | unique |
-          ((length == 1) and (.[0] != "")) // error("Hestia with.version must match the tag next to uses")
+          (.runs.steps[] | select(.uses == "Mic92/hestia@*")) as $cache |
+          (load(".github/workflows/hestia-gc.yml").jobs.gc.steps[] | select(.uses == "Mic92/hestia/gc@*")) as $gc |
+          [$cache.with.version, $gc.with.version, ($cache.uses | line_comment), ($gc.uses | line_comment)] | unique |
+          ((length == 1) and (.[0] != "") and ($cache.uses == ($gc.uses | sub("/gc@"; "@"))))
+            // error("Hestia build and GC actions must use the same SHA, version comment and with.version")
         ' "$GITHUB_ACTION_PATH/action.yml"
     - uses: Mic92/hestia@3810628b712e04690a9b526954d6036ed3240410 # v3.2.0
       with:
