@@ -60,7 +60,15 @@ spans.extend([
     dict(span, name="hermes.cron_execution", links=[{"traceId": "c" * 32, "spanId": "d" * 16, "attributes": [marker]}]),
 ])
 expected_spans["redacted"] = []
-logs = [log, {"body": {"stringValue": "PRIVATE_MARKER"}}]
+profiled = dict(log, attributes=[
+    warning,
+    dict(platform, value={"stringValue": "example-profile:matrix"}),
+    {"key": "hermes.subsystem", "value": {"stringValue": "platform.example-profile:matrix"}},
+])
+logs = [log, profiled, {"body": {"stringValue": "PRIVATE_MARKER"}}]
+malformed_logs = [dict(log, attributes=[warning])]
+for value in [{"stringValue": "private message"}, {"boolValue": True}, {"stringValue": "x" * 65}]:
+    malformed_logs.append(dict(log, attributes=[warning, dict(platform, value=value), {"key": "hermes.subsystem", "value": value}]))
 process = subprocess.Popen(["otelcol", "--config=file:collector.json"])
 try:
     client = http.client.HTTPConnection(receiver, timeout=4)
@@ -88,7 +96,7 @@ try:
         if signal == "traces":
             invalid = [dict(span, name="hermes.cron_execution", attributes=[dict(marker, key="hermes.job_key")])]
         else:
-            invalid = [dict(log, attributes=[warning])]
+            invalid = malformed_logs
         resources.append({"resource": {"attributes": [service, tag, dict(marker, key="service.instance.id")]}, f"scope{kind}": [{key: invalid}]})
         client.request("POST", f"/v1/{signal}", json.dumps({f"resource{kind}": resources}), {"Content-Type": "application/json"})
         response = client.getresponse()
@@ -124,8 +132,16 @@ for signal, kind, key in [("traces", "Spans", "spans"), ("logs", "Logs", "logRec
                     assert item["status"] == {"code": 2} and not item.get("events"), item
                     assert item["startTimeUnixNano"] == "1000000" and item["endTimeUnixNano"] == "2000000", item
         else:
-            (diagnostic,) = retained
-            assert diagnostic["severityNumber"] == log["severityNumber"], diagnostic
-            assert not diagnostic.get("severityText") and not diagnostic.get("eventName"), diagnostic
-            assert diagnostic["body"] == log["body"]
-            assert sorted(diagnostic["attributes"], key=by_key) == ([error, warning, platform] if valid else [warning]), diagnostic
+            if valid:
+                diagnostic, secondary = retained
+                assert sorted(diagnostic["attributes"], key=by_key) == [error, warning, platform], diagnostic
+                assert sorted(secondary["attributes"], key=by_key) == [
+                    warning,
+                    dict(platform, value={"stringValue": "matrix"}),
+                    {"key": "hermes.subsystem", "value": {"stringValue": "platform.matrix"}},
+                ], secondary
+            else:
+                assert [item["attributes"] for item in retained] == [[warning]] * len(malformed_logs), retained
+            for item in retained:
+                assert item["severityNumber"] == log["severityNumber"] and item["body"] == log["body"], item
+                assert not item.get("severityText") and not item.get("eventName"), item

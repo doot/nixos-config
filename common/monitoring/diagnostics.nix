@@ -73,6 +73,7 @@ in {
       processors."transform/hermes" = let
         # Raw install and job identifiers can tie telemetry back to a specific operator.
         opaqueId = "^sha256:[0-9a-f]{24}$";
+        connector = "[a-z0-9][a-z0-9_-]{0,63}";
         # SDK metadata can include hostnames, private schema URLs and application-defined logger names.
         metadata = [
           ''keep_keys(resource.attributes, ["service.name", "service.instance.id", "telemetry.scope"])''
@@ -95,6 +96,11 @@ in {
                 "hermes.error_code", "hermes.old_state", "hermes.new_state", "hermes.version"
               ])
             ''
+            # Multiplexed gateways use profile:connector. Keep the connector, not the profile or arbitrary runtime text.
+            ''replace_pattern(log.attributes["hermes.platform"], "^[^:]+:", "")''
+            ''replace_pattern(log.attributes["hermes.subsystem"], "^platform[.][^:]+:", "platform.")''
+            ''delete_key(log.attributes, "hermes.platform") where not IsString(log.attributes["hermes.platform"]) or not IsMatch(log.attributes["hermes.platform"], "^${connector}$")''
+            ''delete_key(log.attributes, "hermes.subsystem") where not IsString(log.attributes["hermes.subsystem"]) or not IsMatch(log.attributes["hermes.subsystem"], "^(platform[.])?${connector}$")''
             # Text labels can repeat a warning; severityNumber preserves its level.
             "clear(log.severity_text)"
             "clear(log.event_name)"
