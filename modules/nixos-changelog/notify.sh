@@ -7,6 +7,17 @@ post() {
 		--data-binary @- -- "$CHANGELOG_URL" || echo 'Warning: failed to post to ntfy' >&2
 }
 
+select_diagnostic() {
+	local match cause='' fallback=''
+	while IFS= read -r match; do
+		case ${match,,} in
+		'failed with exit code '*) fallback=$match ;;
+		*) cause=$match ;;
+		esac
+	done
+	printf '%.120s' "${cause:-$fallback}"
+}
+
 current=$(readlink "$PROFILES/system" || true)
 current=${current##*/}
 if [[ ! $current =~ ^system-[0-9]+-link$ ]]; then current=''; fi
@@ -42,7 +53,7 @@ if [[ $SERVICE_RESULT != success ]]; then
 				-e 'failed with exit code [0-9]{1,3}\b' \
 				-e 'Could not resolve host|Connection (refused|timed out)|unable to download|HTTP error (403|404|500|502|503)' \
 				-e 'hash mismatch|infinite recursion encountered|syntax error|undefined variable|Failed assertions|Failed to start' |
-			tail -n 1 | cut -b 1-120
+			select_diagnostic
 	) || excerpt=''
 	printf 'Upgrade attempt: %s (%s)\n%s\nCheck: journalctl _SYSTEMD_INVOCATION_ID=%s\n' \
 		"$started" "$SERVICE_RESULT${EXIT_STATUS:+ $EXIT_STATUS}" "${excerpt:-No safe error excerpt available.}" "$INVOCATION_ID" |
@@ -53,12 +64,10 @@ fi
 if [[ -z $old || -z $current ]]; then exit 0; fi
 rm -f "$REPORT_DIR/failed"
 if [[ $old == "$current" ]]; then exit 0; fi
-diff=$(nvd --color=never diff "$PROFILES/$old" "$PROFILES/$current")
-if grep -qE '^(Version changes:|Added packages:|Removed packages:)' <<<"$diff"; then
-	body=$(
-		printf '%s' "$diff" |
-			python3 "$NIGHTLIES" "$PROFILES/$old" "$PROFILES/$current" |
-			python3 "$INLINE" "$MESSAGE_LIMIT"
-	)
+body=$(
+	nvd --color=never diff "$PROFILES/$old" "$PROFILES/$current" |
+		python3 "$CHANGELOG" "$PROFILES/$old" "$PROFILES/$current" "$MESSAGE_LIMIT"
+)
+if [[ -n $body ]]; then
 	printf '%s' "$body" | post 'NixOS update' package
 fi

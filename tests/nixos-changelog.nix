@@ -62,6 +62,6 @@ in
         --replace-fail /nix/var/nix/profiles "$PWD/profiles" \
         --replace-fail /var/lib/nixos-upgrade-report "$PWD/state"
       bash ${./nixos-upgrade-report.sh} ${server}
-      python3 -B ${./changelog-inline.py} ${atom} ${../modules/nixos-changelog/inline.py} ${ntfy.settings.message-size-limit}
+      python3 -B ${./changelog-inline.py} ${atom} ${../modules/nixos-changelog/changelog.py} ${ntfy.settings.message-size-limit}
       touch "$out"
     ''

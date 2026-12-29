@@ -16,7 +16,7 @@ NEW = "20261221-010340-d3ea91de"
 class Nightlies(unittest.TestCase):
     """Compare the complete notification, including unmoved nvd rows."""
 
-    command = (sys.executable, "modules/nixos-changelog/nightlies.py")
+    command = (sys.executable, "modules/nixos-changelog/changelog.py")
 
     def _format(self, diff: str, old: dict[str, str] | None, new: dict[str, str]) -> str:
         with tempfile.TemporaryDirectory() as tmp:
@@ -26,7 +26,7 @@ class Nightlies(unittest.TestCase):
                     manifest = profile / "etc/nixos-changelog/nightlies.json"
                     manifest.parent.mkdir(parents=True)
                     manifest.write_text(json.dumps(versions))
-            return subprocess.check_output([*self.command, *profiles], input=diff, text=True)
+            return subprocess.check_output([*self.command, *profiles, str(sys.maxsize)], input=diff, text=True)
 
     def test_mixed_update(self) -> None:
         regular = f"""{PROFILES}Version changes:

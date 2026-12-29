@@ -20,8 +20,7 @@
     runtimeEnv = {
       CHANGELOG_HOST = hostname;
       CHANGELOG_URL = "${cfg.ntfyUrl}/${cfg.ntfyTopic}";
-      NIGHTLIES = "${./nightlies.py}";
-      INLINE = "${./inline.py}";
+      CHANGELOG = "${./changelog.py}";
       MESSAGE_LIMIT = toString messageSizeLimit;
       PROFILES = "/nix/var/nix/profiles";
       REPORT_DIR = "/var/lib/nixos-upgrade-report";
@@ -43,7 +42,7 @@
     def fetch_messages():
         url = f"{NTFY_URL}/{TOPIC}/json?poll=1&since=43200m"
         with urllib.request.urlopen(url, timeout=10) as resp:
-            for line in resp:
+            for line in resp.read().splitlines():
                 if not line.strip():
                     continue
                 msg = json.loads(line)

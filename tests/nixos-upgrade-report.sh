@@ -68,6 +68,7 @@ grep -Fq "journalctl _SYSTEMD_INVOCATION_ID=$INVOCATION_ID" "$INVOCATION_ID.body
 begin 2
 printf 'error: https://private.invalid/?token=not-for-the-feed <secret> & No space left on device\n' >journal
 printf 'build output %010000d\n' 1 >>journal
+printf 'error: builder failed with exit code 1\n' >>journal
 finish exit-code 18
 [[ $(wc -l <posts) == 2 && ! -e comparisons ]]
 grep -Fq 'No space left on device' "$INVOCATION_ID.body"
@@ -155,10 +156,18 @@ if grep -q 'Version changes:' "$INVOCATION_ID.body"; then exit 1; fi
 
 begin 15
 select_generation 1035
-printf '[U.] #%d sample  1 -> 2\n' {1..1800} >rows
-printf '[U*] #1801 wezterm 1034 -> 1035\n' >>rows
+{
+	printf '[U.] #1 sample 1 -> 2\n[U*] #2 wezterm 1034 -> 1035\n'
+	printf 'Selection state changes:\n[C+] #1 optional 1\n'
+	printf 'Added packages:\n[A+] #1 ripgrep 15.1.0\nRemoved packages:\n'
+	printf '[R.] #%d removed-package 1\n' {1..1800}
+} >rows
 finish success 0
 grep -Fq 'bytes omitted' "$INVOCATION_ID.body"
+grep -Fq 'Version changes: 2 | Added packages: 1 | Removed packages: 1800' "$INVOCATION_ID.body"
+grep -Fxq '[U.] #1 sample 1 -> 2' "$INVOCATION_ID.body"
+grep -Fxq '[A+] #1 ripgrep 15.1.0' "$INVOCATION_ID.body"
+if grep -Fq 'optional 1' "$INVOCATION_ID.body"; then exit 1; fi
 grep -Fxq 'WezTerm: 1034 -> 1035' "$INVOCATION_ID.body"
 grep -Fxq 'Closure size: 100 -> 101' "$INVOCATION_ID.body"
 

@@ -11,8 +11,8 @@ The `nixos-upgrade.service` hooks record the selected profile, UTC start time an
 
 - **Success:** compare the before and after generations with `nvd`. No change of profile, no matching snapshot, or no package version changes, additions or removals means no post.
 - **Failure:** post the service result, exit status if available, and the invocation-specific `journalctl` command instead
-  of a diff. Only one allowlisted diagnostic fragment (at most 120 bytes from the last 100 journal records for this
-  invocation) can appear. Otherwise the entry says no safe excerpt is available.
+  of a diff. The last 100 journal records for the invocation supply at most one allowlisted fragment (120 bytes).
+  A specific cause takes priority over a builder exit code. If neither matches, the entry says no safe excerpt is available.
 - **Recovery:** if a failed activation selects a new generation, keep the previous baseline across incomplete attempts.
   Use it only while it exists and the failed generation remains selected. Starting an upgrade on a different generation
   discards that baseline, even if the upgrade fails.
@@ -26,10 +26,11 @@ manifests stay in the ordinary diff. Nightly-only changes still produce an entry
 
 `common/ntfy.nix` sets the server and publisher limit to 32,768 bytes.
 [ntfy treats equality as reaching the limit](https://github.com/binwiederhier/ntfy/blob/v2.38.3/util/peek.go#L24-L37),
-so the final UTF-8 body must fit in 32,767 bytes. Large reports mark omitted bytes and retain the profile headers,
-package preview and compact nightly and closure summaries. Run `nvd diff OLD NEW` on the named host while both profile
-links exist to see the complete diff. The reader never follows attachment URLs. For old file-only entries, it suggests
-checking the host journal.
+so the final UTF-8 body must fit in 32,767 bytes. Oversized reports show the original `nvd` category counts, including
+rows grouped as nightlies. The preview prioritizes version changes, additions, removals, then selection changes. It
+retains the profile paths, omitted byte count and compact nightly and closure summaries. Run `nvd diff OLD NEW` on
+the named host while both profile links exist to see the complete diff. The reader never follows attachment URLs.
+For old file-only entries, it suggests checking the host journal.
 
 Atom `updated` uses the ntfy publication time in UTC, not the poll time. The feed URL is the feed ID; each entry appends `#` and the ntfy message ID. Separate attempts have separate IDs even within the same second.
 
