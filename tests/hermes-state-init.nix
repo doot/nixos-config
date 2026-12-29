@@ -4,9 +4,13 @@
   config = inputs.self.nixosConfigurations.nix-slopfucker.config.containers.hermes.config;
   cfg = config.services.hermes-agent;
   gateway = config.systemd.services.hermes-agent;
+  common = import "${inputs.hermes-agent}/nix/moduleCommon.nix" {inherit lib;};
+  seedComposer = import ../systems/nix-slopfucker/hermes-seed-composer.nix;
+  gatewaySeed = seedComposer "${(common.effectivePackage cfg).hermesVenv}/bin/python3 -I";
   stateRules = lib.filter (rule: lib.hasInfix " ${cfg.stateDir}" rule) config.systemd.tmpfiles.rules;
   envCredentials = lib.imap0 (i: path: "environment-${toString i}:${path}") cfg.environmentFiles;
 in
+  assert lib.hasInfix (builtins.unsafeDiscardStringContext gatewaySeed) gateway.preStart;
   assert lib.assertMsg ((cfg.settings.monitoring.gateway_health_export.enabled or false) -> lib.trim (cfg.settings.monitoring.install_id or "") != "")
   "Managed Hermes cannot persist a generated monitoring ID across restarts";
   assert lib.assertMsg (config.system.activationScripts.hermes-agent-setup.text == "")
@@ -22,13 +26,38 @@ in
   assert lib.assertMsg (stateRules != [] && lib.all (rule: lib.hasPrefix "d " rule || lib.hasPrefix "L+ " rule) stateRules)
   "Review new privileged tmpfiles operations beneath Hermes state";
     pkgs.runCommand "hermes-state-init-test" {
-      nativeBuildInputs = [pkgs.coreutils pkgs.systemd];
+      nativeBuildInputs = [
+        pkgs.coreutils
+        pkgs.systemd
+        pkgs.jq
+        (cfg.package.python.withPackages (ps: [ps.ruamel-yaml]))
+      ];
+      PYTHONPATH = inputs.hermes-agent.outPath;
       passthru.evaluation = {
         inherit stateRules;
         inherit (gateway) preStart;
         inherit (gateway.serviceConfig) User LoadCredential;
       };
     } ''
+      export HOME="$TMPDIR/composer"
+      export HERMES_HOME="$HOME/.hermes"
+      store="$HERMES_HOME/ui-preferences.json"
+      key=hermes.desktop.composerAutopredict.v1
+      seed() {
+        ${seedComposer "python -BP"}
+      }
+      seed
+      jq -e --arg key "$key" '.values[$key] == "false"' "$store"
+      jq --arg key "$key" '.values[$key] = "true" | .values["hermes.desktop.other"] = "keep"' "$store" > expected.json
+      cp expected.json "$store"
+      seed
+      cmp expected.json "$store"
+
+      mv "$store" saved.json
+      mkdir "$store"
+      seed 2>seed.log
+      grep -F 'Could not seed Hermes composer preferences' seed.log
+
       # These same-UID fixtures test path handling, not a root security boundary.
       umask 0007
       mkdir -p root/state root/target

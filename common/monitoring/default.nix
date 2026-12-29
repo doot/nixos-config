@@ -7,17 +7,21 @@
 }: let
   network = import ../network.nix;
   collector = config.services.opentelemetry-collector.settings;
+  tempo = config.services.tempo.settings;
   loki_port = 3100;
 
   # OTLP/HTTP standard port; nginx needs the explicit endpoint.
   otlp_http_port = 4318;
   # OpenTelemetry SDK convention; the collector requires an endpoint.
   otel_prometheus_exporter_port = 9464;
+  collectorMemoryMiB = 192;
 
   nsf_fqdn = network.hosts.nix-shitfucker.fqdn;
   sh_fqdn = network.hosts.synology.fqdn;
   pve_fqdn = network.hosts.proxmox.fqdn;
 in {
+  imports = [./distributed-tracing.nix];
+
   # This is necessary since the NixOS Prometheus services does not have an easy way to set the data directory
   fileSystems."/var/lib/prometheus2/data" = {
     depends = [
@@ -48,7 +52,7 @@ in {
 
       opentelemetry-collector.serviceConfig = {
         SupplementaryGroups = lib.mkForce [];
-        MemoryMax = "192M";
+        MemoryMax = "${toString collectorMemoryMiB}M";
       };
 
       # Explicitly add an EnvironmentFile to the pihole-exporter systemd unit as the module does not provide a way to do this natively
@@ -113,6 +117,13 @@ in {
           url = "https://prom.${fqdn}";
         }
         {
+          name = "Tempo";
+          uid = "tempo";
+          type = "tempo";
+          access = "proxy";
+          url = "http://${tempo.server.http_listen_address}:${toString tempo.server.http_listen_port}";
+        }
+        {
           name = "Loki";
           type = "loki";
           access = "proxy";
@@ -126,6 +137,11 @@ in {
       enable = true;
       settings = {
         receivers.otlp.protocols.http.endpoint = "127.0.0.1:${toString otlp_http_port}";
+        # Leave room for non-heap memory and requests decoded between checks.
+        processors.memory_limiter = {
+          check_interval = "1s";
+          limit_mib = builtins.div collectorMemoryMiB 2;
+        };
         exporters.prometheus = {
           endpoint = "127.0.0.1:${toString otel_prometheus_exporter_port}";
           # Drop stale gauges even when the collector itself remains reachable.
@@ -135,6 +151,7 @@ in {
           telemetry.metrics.level = "none";
           pipelines.metrics = {
             receivers = ["otlp"];
+            processors = ["memory_limiter"];
             exporters = ["prometheus"];
           };
         };
@@ -326,18 +343,15 @@ in {
           ];
         }
         {
-          job_name = "hermes";
+          job_name = "otlp";
           static_configs = [{targets = [collector.exporters.prometheus.endpoint];}];
-          sample_limit = 64;
+          # The scheduler alert selects job="hermes". Keep the OTLP service name in exported_job.
           metric_relabel_configs = [
             {
-              source_labels = ["__name__"];
-              action = "keep";
-              regex = "hermes_gateway_up|hermes_cron_.*";
-            }
-            {
-              action = "labelkeep";
-              regex = "__name__|job|instance|exported_instance|service_version|hermes_supervision_mode";
+              source_labels = ["exported_job"];
+              regex = "hermes-gateway";
+              target_label = "job";
+              replacement = "hermes";
             }
           ];
         }
@@ -422,14 +436,14 @@ in {
         name = "otlp";
         onlySSL = true;
         proxyRoot = false;
-        allowAddresses = [network.hosts.nix-slopfucker.ip];
-        extraLocations."= /v1/metrics" = {
-          proxyPass = "http://${collector.receivers.otlp.protocols.http.endpoint}/v1/metrics";
+        allowAddresses = network.localClientCidrs;
+        extraLocations = lib.genAttrs ["= /v1/metrics" "= /v1/logs" "= /v1/traces"] (location: {
+          proxyPass = "http://${collector.receivers.otlp.protocols.http.endpoint}${lib.removePrefix "= " location}";
           extraConfig = ''
             limit_except POST { deny all; }
             client_max_body_size 256k;
           '';
-        };
+        });
       }
       {
         name = "uptime-kuma";

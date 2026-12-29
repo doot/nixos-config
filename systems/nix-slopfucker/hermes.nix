@@ -416,20 +416,21 @@ in {
       # ── THE Hermes config — single source of truth, defined once, here ────
       services.hermes-agent = {
         enable = true;
-        package = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.minimal.override ({uv2nix, ...}: {
-          # Remove when upstream constructs diagnostic LogRecords with the SDK's context API.
+        # The launcher wraps a uv2nix wheel. Remove the override when stock Hermes passes the OTLP check.
+        package = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.minimal.override ({uv2nix, ...}: let
+          patchHermesWheel = _: prev:
+            lib.optionalAttrs (prev ? hermes-agent) {
+              hermes-agent = prev.hermes-agent.overrideAttrs (old: {
+                patches = (old.patches or []) ++ [./hermes-otlp.patch];
+                patchFlags = (old.patchFlags or ["-p1"]) ++ ["--fuzz=0"];
+              });
+            };
+        in {
           uv2nix = lib.recursiveUpdate uv2nix {
             lib.workspace.loadWorkspace = args: let
               workspace = uv2nix.lib.workspace.loadWorkspace args;
-              patchAgent = _: prev:
-                lib.optionalAttrs (prev ? hermes-agent) {
-                  hermes-agent = prev.hermes-agent.overrideAttrs (old: {
-                    patches = (old.patches or []) ++ [./hermes-otlp.patch];
-                    patchFlags = (old.patchFlags or ["-p1"]) ++ ["--fuzz=0"];
-                  });
-                };
             in
-              workspace // {mkPyprojectOverlay = opts: lib.composeExtensions (workspace.mkPyprojectOverlay opts) patchAgent;};
+              workspace // {mkPyprojectOverlay = opts: lib.composeExtensions (workspace.mkPyprojectOverlay opts) patchHermesWheel;};
           };
         });
         extraDependencyGroups = ["matrix" "matrix-e2ee" "otlp"];

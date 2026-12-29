@@ -166,15 +166,23 @@
     checks.x86_64-linux = {
       homelab-tools = toolsConfig.outputs.homelab-tools-tests;
       jellyfin-source = self.nixosConfigurations.${host_nmd}.config.services.jellyfin.package.src;
+      nixos-changelog = import ./tests/nixos-changelog.nix {
+        inherit inputs;
+        host = self.nixosConfigurations.${host_nmd};
+      };
       neovim-nmd = self.nixosConfigurations.${host_nmd}.config.programs.neovim.finalPackage;
       neovim-role = import ./tests/neovim-role.nix {host = self.nixosConfigurations.${host_slop};};
       neovim-treesitter = import ./tests/neovim-treesitter.nix {host = self.nixosConfigurations.${host_slop};};
+      tempo = import ./tests/tempo.nix {host = self.nixosConfigurations.${host_nmd};};
       hermes-webapp = import ./tests/hermes-webapp.nix {inherit inputs;};
       alloy-logs = import ./tests/alloy-logs.nix {host = self.nixosConfigurations.${host_nmd};};
       otel-collector = self.nixosConfigurations.${host_nmd}.config.system.build.opentelemetryCollectorConfig;
       hermes-state-init = import ./tests/hermes-state-init.nix {inherit inputs;};
       hermes-catalog = import ./tests/hermes-catalog.nix {inherit inputs;};
-      hermes-otlp = import ./tests/hermes-otlp.nix {inherit inputs;};
+      hermes-otlp = import ./tests/hermes-otlp.nix {
+        inherit hermes-agent;
+        host = self.nixosConfigurations.${host_slop};
+      };
       hermes-lcm = import ./tests/hermes-lcm.nix {host = self.nixosConfigurations.${host_slop};};
       hermes-skill-snapshot = import ./tests/hermes-skill-snapshot.nix {inherit inputs;};
       hermes-firewall = (import ./tests/hermes-firewall.nix {inherit inputs;}).check;

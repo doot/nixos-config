@@ -13,5 +13,38 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-nix
+      - name: Get Nix input cache prefix
+        id: inputs
+        run: |
+          version=$(nix eval --raw --expr builtins.nixVersion)
+          echo "prefix=nix-inputs-$RUNNER_OS-$RUNNER_ARCH-$version-" >> "$GITHUB_OUTPUT"
+      - name: Restore flake inputs
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.inputs.outputs.prefix }}${{ hashFiles('flake.lock') }}
+          # Limit fallback to PRs so new main caches don't accumulate obsolete Git objects.
+          restore-keys: ${{ github.event_name == 'pull_request' && steps.inputs.outputs.prefix || '' }}
+          path: &input-paths |
+            ${{ runner.temp }}/inputs/fetcher-cache-v4.sqlite
+            ${{ runner.temp }}/inputs/tarball-cache-v2
       - name: nix flake check
+        env:
+          NIX_CACHE_HOME: ${{ runner.temp }}/inputs
         run: nix flake check --all-systems --override-input priv ./priv
+      - name: Check input cache before saving
+        id: snapshot
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true'
+        run: |
+          db="$RUNNER_TEMP/inputs/fetcher-cache-v4.sqlite"
+          if [[ -s flake.lock && -s "$db" && ! -s "$db-wal" && -d "$RUNNER_TEMP/inputs/tarball-cache-v2/objects" ]]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::warning::Skipping incomplete Nix input cache'
+          fi
+      - name: Save flake inputs
+        if: steps.snapshot.outputs.ready == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.restore.outputs.cache-primary-key }}
+          path: *input-paths
