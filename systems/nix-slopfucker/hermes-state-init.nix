@@ -66,6 +66,11 @@ in {
         ${lib.getExe (import ./hermes-migrate-skills.nix {inherit pkgs;})}
         rm -f ${lib.escapeShellArg "${cfg.stateDir}/.hermes/.container-mode"}
       )
+      ${(common.effectivePackage cfg).hermesVenv}/bin/python3 -I - <<'PY' || echo 'Could not seed Hermes composer preferences' >&2
+      from hermes_cli.ui_preferences import write_preferences
+
+      write_preferences({"hermes.desktop.composerAutopredict.v1": "false"}, seed=True)
+      PY
     '';
   };
 }
