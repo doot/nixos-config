@@ -21,6 +21,7 @@ import time
 import unittest
 from pathlib import Path
 
+RUNTIME_DELETIONS_PATH = "/run/nftables/deletions.nft"
 PACKETS = "--packets" in sys.argv
 if PACKETS:
     sys.argv.remove("--packets")
@@ -134,16 +135,49 @@ class LifecycleRegression(unittest.TestCase):
                 self.assertIn(f"table {family} {table} {{", rules)
         self.assertIn("iptables", Path(POLICY["legacyStop"]).read_text())
 
+    def test_reload_includes_saved_deletions(self):
+        """Apply both generations' deletion manifests when the rules change."""
+        previous = saved_deletions(POLICY["ExecStartPost"])
+        self.assertIn("delete table inet hermes-confinement", previous)
+        reloaded = expanded_rules(POLICY["changedFixture"], previous)
+        self.assertEqual(reloaded.count("delete table inet hermes-confinement"), 2)
 
-def expanded_rules(path, previous=""):
+
+def saved_deletions(command: str) -> str:
+    """Read the deletion manifest saved after a successful load.
+
+    :param command: The nftables unit's ExecStartPost command.
+    :returns: The deletions to include on the next reload.
+    :raises ValueError: If the command does not copy the manifest to the runtime directory.
+    """
+    args = shlex.split(command)
+    if len(args) == 1:
+        args = shlex.split(Path(args[0]).read_text(), comments=True)
+    match args:
+        case [cp, source, destination] if Path(cp).name == "cp" and destination == RUNTIME_DELETIONS_PATH:
+            return Path(source).read_text()
+    raise ValueError(f"Unexpected nftables ExecStartPost: {command}")
+
+
+def expanded_rules(command: str, previous: str = "") -> str:
     """Expand native includes without writing to the host's runtime directory.
 
-    :param path: Generated NixOS nftables rules file.
+    :param command: The nftables unit's rules script or direct nft invocation.
     :param previous: Saved deletion manifest from the previous successful start.
     :returns: The complete nft transaction.
+    :raises ValueError: If the command is not a recognized ruleset loader.
     """
-    text = Path(path).read_text()
-    return re.sub(r'^include "([^"]+)"$', lambda m: previous if m[1] == "/run/nftables/deletions.nft" else expanded_rules(m[1]), text, flags=re.MULTILINE)
+
+    def expand(path: str) -> str:
+        text = Path(path).read_text()
+        return re.sub(r'^include "([^"]+)"$', lambda m: previous if m[1] == RUNTIME_DELETIONS_PATH else expand(m[1]), text, flags=re.MULTILINE)
+
+    match shlex.split(command):
+        case [script]:
+            return expand(script)
+        case [nft, "-f", path] if Path(nft).name == "nft":
+            return expand(path)
+    raise ValueError(f"Unexpected nftables load command: {command}")
 
 
 def run(*args, **kwargs):
@@ -399,9 +433,7 @@ class PacketRegression(unittest.TestCase):
         self.assertEqual([entry for entry in json.loads(run("nft", "-j", "list", "tables"))["nftables"] if "table" in entry], [])
         self.assertEqual(Path("/proc/sys/net/ipv4/ip_forward").read_text().strip(), "1")
         fixture = expanded_rules(POLICY["fixture"])
-        saved = re.findall(r"^cp (\S+) /run/nftables/deletions.nft$", Path(POLICY["ExecStartPost"]).read_text(), re.MULTILINE)
-        self.assertEqual(len(saved), 1)
-        previous = Path(saved[0]).read_text()
+        previous = saved_deletions(POLICY["ExecStartPost"])
         self.assertIn("delete table inet hermes-confinement", previous)
         reload_fixture = expanded_rules(POLICY["fixture"], previous)
         changed = expanded_rules(POLICY["changedFixture"], previous)
