@@ -24,7 +24,9 @@ schema_url = "https://example.invalid/PRIVATE_MARKER"
 service = {"key": "service.name", "value": {"stringValue": "hermes-gateway"}}
 instance = {"key": "service.instance.id", "value": {"stringValue": "sha256:" + "a" * 24}}
 warning = {"key": "hermes.name", "value": {"stringValue": "gateway.log.warning"}}
-error = {"key": "hermes.error_code", "value": {"stringValue": "network_error"}}
+error = {"key": "hermes.error_code", "value": {"stringValue": "upstream_busy"}}
+platform = {"key": "hermes.platform", "value": {"stringValue": "new_connector"}}
+state = {"key": "hermes.gateway_state", "value": {"stringValue": "resuming"}}
 job = {"key": "hermes.job_key", "value": {"stringValue": "sha256:" + "b" * 24}}
 agents = {"key": "hermes.active_agents", "value": {"intValue": "2"}}
 busy = {"key": "hermes.gateway_busy", "value": {"boolValue": True}}
@@ -33,12 +35,12 @@ log = {
     "severityNumber": 13,
     "severityText": "PRIVATE_MARKER",
     "eventName": "PRIVATE_MARKER",
-    "attributes": [warning, error, marker, dict(marker, key="hermes.severity"), dict(marker, key="hermes.platform")],
+    "attributes": [warning, error, platform, marker, dict(marker, key="hermes.severity")],
 }
 span = {"traceId": "a" * 32, "spanId": "b" * 16, "traceState": "vendor=PRIVATE_MARKER", "attributes": [marker]}
 spans = []
 expected_spans = {}
-for event, fields in [("gateway_health", [agents, busy]), ("cron_execution", [job])]:
+for event, fields in [("gateway_health", [agents, busy, state]), ("cron_execution", [job])]:
     kind_attr = {"key": "hermes.event", "value": {"stringValue": event}}
     name = f"hermes.{event}"
     expected_spans[name] = [kind_attr, *fields]
@@ -80,7 +82,12 @@ try:
                 dict(spans[1], attributes=[dict(marker, key="hermes.job_key"), dict(marker, key="hermes.status")]),
             ]
         else:
-            invalid = [dict(log, attributes=[warning, dict(marker, key="hermes.error_code"), dict(marker, key="hermes.subsystem")])]
+            invalid_fields = [
+                dict(marker, key="hermes.error_code"),
+                dict(platform, value={"stringValue": "private message"}),
+                {"key": "hermes.subsystem", "value": {"stringValue": "a" * 256}},
+            ]
+            invalid = [dict(log, attributes=[warning, *invalid_fields])]
         resources.append({"resource": {"attributes": [service, tag, dict(marker, key="service.instance.id")]}, f"scope{kind}": [{key: invalid}]})
         client.request("POST", f"/v1/{signal}", json.dumps({f"resource{kind}": resources}), {"Content-Type": "application/json"})
         response = client.getresponse()
@@ -117,4 +124,4 @@ for signal, kind, key in [("traces", "Spans", "spans"), ("logs", "Logs", "logRec
             assert diagnostic["severityNumber"] == log["severityNumber"], diagnostic
             assert not diagnostic.get("severityText") and not diagnostic.get("eventName"), diagnostic
             assert diagnostic["body"] == log["body"]
-            assert sorted(diagnostic["attributes"], key=by_key) == ([error, warning] if valid else [warning]), diagnostic
+            assert sorted(diagnostic["attributes"], key=by_key) == ([error, warning, platform] if valid else [warning]), diagnostic
