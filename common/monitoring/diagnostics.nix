@@ -1,8 +1,4 @@
-{
-  config,
-  lib,
-  ...
-}: let
+{config, ...}: let
   tempo = config.services.tempo.settings;
   lokiPort = config.services.loki.configuration.server.http_listen_port;
   loopback = "127.0.0.1";
@@ -58,63 +54,70 @@ in {
     };
 
     opentelemetry-collector.settings = {
+      # Matches are dropped. Require the gateway's redacted streams because the IP rule also admits other SDKs.
       processors."filter/hermes" = {
         error_mode = "propagate";
         trace_conditions = [
-          ''resource.attributes["service.name"] != "hermes-gateway" or resource.attributes["telemetry.scope"] != "gateway_monitoring"''
-          ''span.name != "hermes.gateway_health" and span.name != "hermes.cron_execution"''
-          ''Len(span.events) > 0 or Len(span.links) > 0 or span.status.message != ""''
+          ''not (resource.attributes["service.name"] == "hermes-gateway" and resource.attributes["telemetry.scope"] == "gateway_monitoring")''
+          # Drop all nested events, not the parent span: events can embed messages and stack traces.
+          "spanevent.name != nil"
+          # Linked spans can carry unsanitized attributes on each link. The filter cannot remove links individually.
+          "Len(span.links) > 0"
         ];
         log_conditions = [
-          ''resource.attributes["service.name"] != "hermes-gateway" or resource.attributes["telemetry.scope"] != "gateway_diagnostics"''
+          ''not (resource.attributes["service.name"] == "hermes-gateway" and resource.attributes["telemetry.scope"] == "gateway_diagnostics")''
+          # Rendered warnings can quote messages or paths. Native diagnostics use a constant body.
           ''log.body != "gateway diagnostic"''
         ];
       };
       processors."transform/hermes" = let
-        matches = pattern: value: ''IsString(${value}) and IsMatch(${value}, "^(${pattern})$")'';
-        count = value: ''IsInt(${value}) and ${value} >= 0'';
-        flag = value: ''IsBool(${value})'';
-        opaqueId = matches "sha256:[0-9a-f]{24}";
-        version = matches "unknown|[0-9]{1,6}([.][0-9]{1,6}){2}";
-        category = matches "[a-z][a-z0-9_.-]{0,63}";
-        fields = check: keys: lib.genAttrs keys (_: check);
-        logFields = fields category ["name" "subsystem" "platform" "error_class" "error_code" "old_state" "new_state"] // {inherit version;};
-        spanFields =
-          fields category ["event" "name" "gateway_state" "old_state" "new_state" "exit_reason" "supervision_mode" "status" "source" "delivery_outcome" "error_class"]
-          // fields count ["active_agents" "platform_count" "fatal_platform_count" "duration_ms"]
-          // fields flag ["restart_requested" "gateway_busy" "gateway_drainable"]
-          // {
-            inherit version;
-            job_key = opaqueId;
-          };
-        validate = context: key: accepts: let
-          value = ''${context}.attributes["${key}"]'';
-        in ''delete_key(${context}.attributes, "${key}") where ${value} != nil and not (${accepts value})'';
-        keep = context: rules: let
-          keys = builtins.attrNames rules;
-          names = map (key: "hermes.${key}") keys;
-        in
-          [''keep_keys(${context}.attributes, ${builtins.toJSON names})'']
-          ++ map (key: validate context "hermes.${key}" rules.${key}) keys;
+        # Raw install and job identifiers can tie telemetry back to a specific operator.
+        opaqueId = "^sha256:[0-9a-f]{24}$";
+        # SDK metadata can include hostnames, private schema URLs and application-defined logger names.
         metadata = [
           ''keep_keys(resource.attributes, ["service.name", "service.instance.id", "telemetry.scope"])''
-          (validate "resource" "service.instance.id" opaqueId)
-          ''set(resource.schema_url, "")''
-          ''keep_keys(scope.attributes, [])''
-          ''set(scope.schema_url, "")''
-          ''set(scope.name, "")''
-          ''set(scope.version, "")''
+          ''delete_key(resource.attributes, "service.instance.id") where not IsMatch(resource.attributes["service.instance.id"], "${opaqueId}")''
+          "clear(resource.schema_url)"
+          "clear(scope.attributes)"
+          "clear(scope.schema_url)"
+          "clear(scope.name)"
+          "clear(scope.version)"
         ];
       in {
         error_mode = "propagate";
+        # Trust Hermes for field values. Extra SDK attributes can carry prompts, responses and tool payloads.
         log_statements =
           metadata
           ++ [
-            ''set(log.severity_text, "")''
-            ''set(log.event_name, "")''
-          ]
-          ++ keep "log" logFields;
-        trace_statements = metadata ++ [''set(span.trace_state, "")''] ++ keep "span" spanFields;
+            ''
+              keep_keys(log.attributes, [
+                "hermes.name", "hermes.subsystem", "hermes.platform", "hermes.error_class",
+                "hermes.error_code", "hermes.old_state", "hermes.new_state", "hermes.version"
+              ])
+            ''
+            # Text labels can repeat a warning; severityNumber preserves its level.
+            "clear(log.severity_text)"
+            "clear(log.event_name)"
+          ];
+        trace_statements =
+          metadata
+          ++ [
+            ''
+              keep_keys(span.attributes, [
+                "hermes.event", "hermes.name", "hermes.gateway_state", "hermes.old_state", "hermes.new_state",
+                "hermes.exit_reason", "hermes.restart_requested", "hermes.active_agents", "hermes.gateway_busy",
+                "hermes.gateway_drainable", "hermes.platform_count", "hermes.fatal_platform_count", "hermes.version",
+                "hermes.supervision_mode", "hermes.pid", "hermes.status", "hermes.job_key", "hermes.source",
+                "hermes.duration_ms", "hermes.delivery_outcome", "hermes.error_class",
+                "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens"
+              ])
+            ''
+            ''delete_key(span.attributes, "hermes.job_key") where not IsMatch(span.attributes["hermes.job_key"], "${opaqueId}")''
+            # Dynamic names, error descriptions and vendor context can contain request text. Keep timing and status codes.
+            ''set(span.name, "redacted") where not IsMatch(span.name, "^[A-Za-z][A-Za-z0-9_.-]*$")''
+            "clear(span.status.message)"
+            "clear(span.trace_state)"
+          ];
       };
       exporters."otlp_grpc/tempo" = {
         endpoint = tempo.distributor.receivers.otlp.protocols.grpc.endpoint;
