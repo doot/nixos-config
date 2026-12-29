@@ -3,10 +3,19 @@
 import json
 import re
 import sys
+from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import StrEnum
 from itertools import pairwise
 from pathlib import Path
+
+_ROW = re.compile(r"(\[[UDCAR][.*+-]\])\s+(#\d+)\s+(\S+)\s+(\S+)(?: -> (\S+))?")
+_NIGHTLY_FAMILIES = (
+    ("WezTerm", re.compile(r"wezterm(?:-headless|-terminfo)?")),
+    ("Neovim", re.compile(r"neovim(?:-unwrapped)?|tree-sitter-\S+-neovim")),
+)
+_LABEL_LINE_WIDTH = 100
+_OMISSION_NOTICE = b"[... %d bytes omitted; run nvd diff on the profiles above for the full changelog ...]"
 
 
 class Category(StrEnum):
@@ -52,62 +61,76 @@ class Nightly:
         :returns: Families eligible for grouping.
         """
         before, after = cls._manifest(old), cls._manifest(new)
-        families = {
-            "WezTerm": re.compile(r"wezterm(?:-headless|-terminfo)?"),
-            "Neovim": re.compile(r"neovim(?:-unwrapped)?|tree-sitter-\S+-neovim"),
-        }
         changes = []
-        for name, pattern in families.items():
+        for name, pattern in _NIGHTLY_FAMILIES:
             key = name.lower()
             if key in before and key in after and before[key] != after[key]:
                 changes.append(cls(name, pattern, before[key], after[key]))
         return tuple(changes)
 
 
-_ROW = re.compile(r"(\[[UDCAR][.*+-]\])\s+(#\d+)\s+(\S+)\s+(\S+)(?: -> (\S+))?")
+@dataclass(frozen=True)
+class NightlyGroup:
+    """A verified transition and its optional package details.
 
+    :ivar family: Nightly versions matched in the diff.
+    :ivar packages: Matched package labels in source order.
+    """
 
-def _group_nightlies(lines: list[str], families: tuple[Nightly, ...]) -> tuple[set[int], str]:
-    groups: dict[Nightly, list[str]] = {}
-    added: dict[str, tuple[int, str]] = {}
-    moved: set[int] = set()
-    for i, line in enumerate(lines):
-        row = _ROW.fullmatch(line)
-        if not row:
-            continue
-        status, number, name, before, after = row.groups()
-        label = f"{status} {number}"
-        if before == "<none>":
-            # nvd leaves a revision starting with a letter in the package name.
-            name, _, before = name.rpartition("-")
-        family = next((f for f in families if f.packages.fullmatch(name)), None)
-        if not family:
-            continue
-        if status.startswith("[A"):
-            if before == family.after:
-                added[name] = i, label
-            continue
-        if before != family.before:
-            continue
-        if status.startswith("[R") and name in added:
-            index, addition = added.pop(name)
-            moved.add(index)
-            label += f" -> {addition}"
-        elif after != family.after:
-            continue
-        moved.add(i)
-        groups.setdefault(family, []).append(f"{label} {name}")
+    family: Nightly
+    packages: tuple[str, ...]
 
-    footer = ["Nightly updates:"] if groups else []
-    for family, packages in groups.items():
-        footer.extend((f"{family.name}: {family.before} -> {family.after}", "  " + packages[0]))
-        for package in packages[1:]:
-            combined = f"{footer[-1]}, {package}"
-            if len(combined) <= 100:
-                footer[-1] = combined
-            else:
-                footer.append("  " + package)
-    return moved, "\n".join(footer)
+    @classmethod
+    def from_rows(cls, lines: list[str], families: tuple[Nightly, ...]) -> tuple[set[int], tuple["NightlyGroup", ...]]:
+        """Group package rows that match a verified transition at both ends.
+
+        :param lines: Uncolored nvd output without the closure summary.
+        :param families: Verified transitions between the two profiles.
+        :returns: Matched row indices and the groups that replace them.
+        """
+        groups: dict[Nightly, list[str]] = {}
+        added: dict[str, tuple[int, str]] = {}
+        moved: set[int] = set()
+        for i, line in enumerate(lines):
+            row = _ROW.fullmatch(line)
+            if not row:
+                continue
+            status, number, name, before, after = row.groups()
+            label = f"{status} {number}"
+            if before == "<none>":
+                # nvd leaves a revision starting with a letter in the package name.
+                name, _, before = name.rpartition("-")
+            family = next((f for f in families if f.packages.fullmatch(name)), None)
+            if not family:
+                continue
+            if status.startswith("[A"):
+                if before == family.after:
+                    added[name] = i, label
+                continue
+            if before != family.before:
+                continue
+            if status.startswith("[R") and name in added:
+                index, addition = added.pop(name)
+                moved.add(index)
+                label += f" -> {addition}"
+            elif after != family.after:
+                continue
+            moved.add(i)
+            groups.setdefault(family, []).append(f"{label} {name}")
+
+        return moved, tuple(cls(family, tuple(packages)) for family, packages in groups.items())
+
+    def labels(self) -> Iterator[bytes]:
+        """Wrap between packages so each label can be included or omitted intact.
+
+        :returns: UTF-8 labels including their separators.
+        """
+        width = 0
+        for package in self.packages:
+            size = len(package) + 2
+            wrap = not width or width + size > _LABEL_LINE_WIDTH
+            yield (("\n  " if wrap else ", ") + package).encode()
+            width = size if wrap else width + size
 
 
 @dataclass(frozen=True)
@@ -145,7 +168,7 @@ class Changelog:
 
     header: str
     sections: tuple[Section, ...]
-    nightlies: str
+    nightlies: tuple[NightlyGroup, ...]
     closure: str
 
     @classmethod
@@ -158,7 +181,7 @@ class Changelog:
         """
         body, marker, tail = diff.partition("\nClosure size:")
         lines = body.split("\n")
-        moved, nightlies = _group_nightlies(lines, families if marker else ())
+        moved, nightlies = NightlyGroup.from_rows(lines, families if marker else ())
         starts = [i for i, line in enumerate(lines) if line in Category]
         starts.append(len(lines))
         sections = []
@@ -184,36 +207,53 @@ class Changelog:
                 preview.extend(row)
         return bytes(preview)
 
+    @staticmethod
+    def _join(*parts: bytes) -> bytes:
+        return b"\n".join(filter(None, parts))
+
+    def _footer(self, label_budget: int = sys.maxsize) -> bytes:
+        chunks = [b"Nightly updates:"] if self.nightlies else []
+        for group in self.nightlies:
+            family = group.family
+            chunks.append(f"\n{family.name}: {family.before} -> {family.after}".encode())
+            for label in group.labels():
+                if len(label) > label_budget:
+                    break
+                chunks.append(label)
+                label_budget -= len(label)
+        return self._join(b"".join(chunks), self.closure.encode())
+
     def render(self, limit: int) -> bytes:
         """Keep full reports in source order and prioritize updates in previews.
 
         :param limit: Exclusive ntfy attachment threshold in bytes.
         :returns: UTF-8 notification body.
-        :raises ValueError: If the profile header and omission notice cannot fit.
+        :raises ValueError: If the required summary and omission notice cannot fit.
         """
-        rows = "\n".join(block for section in self.sections for block in section.blocks())
-        full = "\n".join(filter(None, (self.header, rows, self.nightlies, self.closure))).encode()
+        header = self.header.encode()
+        rows = "\n".join(block for section in self.sections for block in section.blocks()).encode()
+        footer = self._footer()
+        full = self._join(header, rows, footer)
         if len(full) < limit:
             return full
 
         totals = {section.category: section.total for section in self.sections}
         counts = " | ".join(f"{category} {totals.get(category, 0)}" for category in Category if category != Category.SELECTION or category in totals)
-        header = (self.header + "\n").encode() if self.header else b""
-        summary = counts.encode() + b"\n"
-        notice = b"\n[... %d bytes omitted; run nvd diff on the profiles above for the full changelog ...]"
+        summary = self._join(header, counts.encode())
+        compact = self._footer(0)
         # ntfy treats equality as an attachment. Reserve the widest possible byte count.
-        budget = limit - 1 - len(header + summary + notice % len(full))
+        budget = limit - 1 - len(self._join(summary, _OMISSION_NOTICE % len(full), compact))
         if budget < 0:
             raise ValueError("ntfy limit is too small for a changelog summary")
-        footer = b""
-        for part in (self.closure, self.nightlies):
-            encoded = b"\n" + part.encode()
-            if part and len(encoded) + len(footer) <= budget // 2:
-                footer = encoded + footer
 
-        preview = self._preview(budget - len(footer))
-        omitted = len(full) - len(header) - len(preview) - len(footer)
-        return header + summary + preview + notice % omitted + footer
+        # Leave at least half the remaining space for ordinary rows. Labels can use any surplus.
+        reserved = min(len(footer) - len(compact), budget // 2)
+        preview = self._preview(max(0, budget - reserved - 1))
+        if preview:
+            budget -= len(preview) + 1
+        footer = self._footer(budget)
+        omitted = len(full) - len(self._join(header, preview, footer))
+        return self._join(summary, preview, _OMISSION_NOTICE % omitted, footer)
 
 
 @dataclass(frozen=True)

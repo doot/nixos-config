@@ -18,7 +18,7 @@ class Nightlies(unittest.TestCase):
 
     command = (sys.executable, "modules/nixos-changelog/changelog.py")
 
-    def _format(self, diff: str, old: dict[str, str] | None, new: dict[str, str]) -> str:
+    def _format(self, diff: str, old: dict[str, str] | None, new: dict[str, str], limit: int = sys.maxsize) -> str:
         with tempfile.TemporaryDirectory() as tmp:
             profiles = Path(tmp) / "old", Path(tmp) / "new"
             for profile, versions in zip(profiles, (old, new), strict=True):
@@ -26,7 +26,7 @@ class Nightlies(unittest.TestCase):
                     manifest = profile / "etc/nixos-changelog/nightlies.json"
                     manifest.parent.mkdir(parents=True)
                     manifest.write_text(json.dumps(versions))
-            return subprocess.check_output([*self.command, *profiles, str(sys.maxsize)], input=diff, text=True)
+            return subprocess.check_output([*self.command, *profiles, str(limit)], input=diff, text=True)
 
     def test_mixed_update(self) -> None:
         regular = f"""{PROFILES}Version changes:
@@ -87,6 +87,32 @@ Neovim: d7178fb -> {new}
         for i, name in enumerate(names, 1):
             self.assertIn(f"[D.] #{i} {name}", formatted)
         self.assertLessEqual(max(map(len, formatted.splitlines())), 100)
+
+    def test_oversized_nightlies_keep_each_transition(self) -> None:
+        old = {"neovim": "37e2ee4", "wezterm": OLD}
+        new = {"neovim": "4fe31d8", "wezterm": NEW}
+        rows = [f"[U.] #{i} tree-sitter-lang{i}-neovim 37e2ee4 -> 4fe31d8" for i in range(1, 41)]
+        rows.append(f"[U*] #41 wezterm {OLD} -> {NEW}")
+        limit = 1024
+        for ordinary in ([], ["[U.] #42 example 1 -> 2"]):
+            with self.subTest(ordinary=ordinary):
+                diff = "\n".join([PROFILES + "Version changes:", *ordinary, *rows, CLOSURE])
+                full = self._format(diff, old, new)
+                preview = self._format(diff, old, new, limit)
+                self.assertGreaterEqual(len(full.encode()), limit)
+                self.assertLess(len(preview.encode()), limit)
+                self.assertIn("Neovim: 37e2ee4 -> 4fe31d8", preview)
+                self.assertIn(f"WezTerm: {OLD} -> {NEW}", preview)
+                self.assertTrue(preview.endswith(CLOSURE))
+                self.assertIn(f"Version changes: {len(rows) + len(ordinary)} |", preview)
+                if ordinary:
+                    self.assertIn(ordinary[0], preview)
+                self.assertIn("tree-sitter-lang1-neovim", preview)
+                self.assertNotIn("tree-sitter-lang40-neovim", preview)
+                lines = preview.removeprefix(PROFILES).splitlines()
+                notice = next(line for line in lines if "bytes omitted;" in line)
+                kept = PROFILES + "\n".join(line for line in lines[1:] if line != notice)
+                self.assertEqual(int(notice.split()[1]), len(full.encode()) - len(kept.encode()))
 
     def test_no_matching_nightlies(self) -> None:
         diff = f"""{PROFILES}Version changes:
