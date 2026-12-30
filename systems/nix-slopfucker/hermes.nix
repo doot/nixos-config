@@ -266,6 +266,7 @@ in {
             patches =
               (old.patches or [])
               ++ lib.optional (old.version == "3.4.7" && final.mcp.version == "1.30.0") ./fastmcp-issuer.patch
+              # Drop once FastMCP's session tests no longer race ping replies against disconnect.
               ++ lib.optional (builtins.elem old.version ["3.4.7" "3.4.18"]) ./fastmcp-ping.patch;
           });
         });
