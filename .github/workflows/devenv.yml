@@ -11,9 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-nix
-      - name: Install devenv.sh
-        run: nix profile install nixpkgs#devenv
       - name: Run pre-commit hooks and Python tests
         env:
           FLAKE_CHECK_IN_SEPARATE_JOB: "true"
-        run: devenv test
+        run: nix shell --inputs-from . devenv#devenv --command devenv test
