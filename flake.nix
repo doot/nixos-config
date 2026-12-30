@@ -184,6 +184,10 @@
       otel-collector = self.nixosConfigurations.${host_nmd}.config.system.build.opentelemetryCollectorConfig;
       hermes-state-init = import ./tests/hermes-state-init.nix {inherit inputs;};
       hermes-catalog = import ./tests/hermes-catalog.nix {inherit inputs;};
+      hermes-otlp = import ./tests/hermes-otlp.nix {
+        inherit hermes-agent;
+        host = self.nixosConfigurations.${host_slop};
+      };
       hermes-lcm = import ./tests/hermes-lcm.nix {host = self.nixosConfigurations.${host_slop};};
       hermes-skill-snapshot = import ./tests/hermes-skill-snapshot.nix {inherit inputs;};
       hermes-firewall = (import ./tests/hermes-firewall.nix {inherit inputs;}).check;

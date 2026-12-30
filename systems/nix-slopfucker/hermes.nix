@@ -428,7 +428,23 @@ in {
       # ── THE Hermes config — single source of truth, defined once, here ────
       services.hermes-agent = {
         enable = true;
-        package = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.minimal;
+        # The launcher wraps a uv2nix wheel. Remove the override when stock Hermes passes the OTLP check.
+        package = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.minimal.override ({uv2nix, ...}: let
+          patchHermesWheel = _: prev:
+            lib.optionalAttrs (prev ? hermes-agent) {
+              hermes-agent = prev.hermes-agent.overrideAttrs (old: {
+                patches = (old.patches or []) ++ [./hermes-otlp.patch];
+                patchFlags = (old.patchFlags or ["-p1"]) ++ ["--fuzz=0"];
+              });
+            };
+        in {
+          uv2nix = lib.recursiveUpdate uv2nix {
+            lib.workspace.loadWorkspace = args: let
+              workspace = uv2nix.lib.workspace.loadWorkspace args;
+            in
+              workspace // {mkPyprojectOverlay = opts: lib.composeExtensions (workspace.mkPyprojectOverlay opts) patchHermesWheel;};
+          };
+        });
         extraDependencyGroups = ["matrix" "matrix-e2ee" "otlp"];
 
         # CLI on the container PATH + HERMES_HOME exported, so the machinectl
@@ -521,12 +537,13 @@ in {
             install_id = "8c10aa3f-93ed-49df-b2b2-a6360267c9cc";
             gateway_health_export = {
               enabled = true;
-              diagnostic_events_enabled = false;
-              warning_error_events_enabled = false;
+              diagnostic_events_enabled = true;
+              warning_error_events_enabled = true;
             };
             export.otlp = {
               enabled = true;
-              endpoint = "https://otlp.${nmdFqdn}/v1/metrics";
+              # Hermes uses this URL verbatim for spans and derives the other two paths.
+              endpoint = "https://otlp.${nmdFqdn}/v1/traces";
             };
           };
           telemetry.shared_metrics = {
