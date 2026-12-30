@@ -263,7 +263,10 @@ in {
       mcpNixos = pkgs.mcp-nixos.override {
         python3Packages = pkgs.python3Packages.overrideScope (final: prev: {
           fastmcp = prev.fastmcp.overridePythonAttrs (old: {
-            patches = (old.patches or []) ++ lib.optional (old.version == "3.4.7" && final.mcp.version == "1.30.0") ./fastmcp-issuer.patch;
+            patches =
+              (old.patches or [])
+              ++ lib.optional (old.version == "3.4.7" && final.mcp.version == "1.30.0") ./fastmcp-issuer.patch
+              ++ lib.optional (builtins.elem old.version ["3.4.7" "3.4.18"]) ./fastmcp-ping.patch;
           });
         });
       };
