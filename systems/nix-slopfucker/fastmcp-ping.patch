@@ -1,0 +1,18 @@
+--- a/tests/server/middleware/test_ping.py
++++ b/tests/server/middleware/test_ping.py
+@@ -196,5 +196,14 @@
+ class TestPingMiddlewareIntegration:
+     """Integration tests for PingMiddleware with real FastMCP server."""
+-
++
++    @pytest.fixture(autouse=True)
++    def _hold_ping_until_disconnect(self, monkeypatch: pytest.MonkeyPatch) -> None:
++        from fastmcp.server.low_level import MiddlewareServerSession
++
++        # Exercise task cancellation without racing a ping reply against disconnect.
++        monkeypatch.setattr(
++            MiddlewareServerSession, "send_ping", AsyncMock(side_effect=anyio.sleep_forever)
++        )
++
+     async def test_ping_middleware_registers_session(self):
+         """Test that PingMiddleware registers sessions on first request."""
