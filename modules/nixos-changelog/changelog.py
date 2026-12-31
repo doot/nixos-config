@@ -205,7 +205,7 @@ class Changelog:
             for i in range(start + 1, end):
                 if i in moved:
                     continue
-                if category == Category.VERSIONS and cls._count_only(lines[i]):
+                if marker and category == Category.VERSIONS and cls._count_only(lines[i]):
                     count_changes.append(lines[i])
                 else:
                     rows.append(lines[i])
