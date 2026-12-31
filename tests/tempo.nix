@@ -12,7 +12,10 @@ in
   assert datasource.url == "http://${server.http_listen_address}:${toString server.http_listen_port}" && datasource.access == "proxy";
   assert pkgs.lib.hasPrefix "127.0.0.1:" receiver && collector.exporters."otlp_grpc/tempo".endpoint == receiver;
     pkgs.runCommand "tempo-config" {
-      nativeBuildInputs = [pkgs.python3 config.services.opentelemetry-collector.package];
+      nativeBuildInputs = [
+        (pkgs.python3.withPackages (ps: [ps.prometheus-client]))
+        config.services.opentelemetry-collector.package
+      ];
       COLLECTOR_CONFIG = builtins.toJSON collector;
     } ''
       ${config.systemd.services.tempo.serviceConfig.ExecStart} -config.verify=true

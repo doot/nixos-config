@@ -137,10 +137,35 @@ in {
       enable = true;
       settings = {
         receivers.otlp.protocols.http.endpoint = "127.0.0.1:${toString otlp_http_port}";
-        # Leave room for non-heap memory and requests decoded between checks.
-        processors.memory_limiter = {
-          check_interval = "1s";
-          limit_mib = builtins.div collectorMemoryMiB 2;
+        processors = {
+          # Leave room for non-heap memory and requests decoded between checks.
+          memory_limiter = {
+            check_interval = "1s";
+            limit_mib = builtins.div collectorMemoryMiB 2;
+          };
+          # A label change leaves the old gauge in the exporter's cache until expiry.
+          "transform/hermes".metric_statements = let
+            conditions = [''resource.attributes["service.name"] == "hermes-gateway" and scope.name == "hermes.gateway.health"''];
+            gatewayStates = "gateway[.](state|memory_pressure|previous_exit)";
+          in [
+            {
+              inherit conditions;
+              context = "metric";
+              statements = [
+                ''copy_metric(name="hermes.platform.state.last_seen_seconds") where metric.name == "hermes.platform.degraded"''
+                ''set(metric.name, Concat([metric.name, "last_seen_seconds"], ".")) where IsMatch(metric.name, "^hermes[.]${gatewayStates}$")''
+              ];
+            }
+            {
+              inherit conditions;
+              context = "datapoint";
+              statements = [
+                ''keep_keys(datapoint.attributes, ["service.instance.id"]) where IsMatch(metric.name, "^hermes[.]gateway[.](up|active_agents|busy|drainable|restart_requested|background_work|background_delegations)$")''
+                ''keep_keys(datapoint.attributes, ["service.instance.id", "hermes.platform"]) where IsMatch(metric.name, "^hermes[.]platform[.](up|degraded)$")''
+                ''set(datapoint.value_double, Double(datapoint.time_unix_nano) / 1000000000.0) where IsMatch(metric.name, "^hermes[.](${gatewayStates}|platform[.]state)[.]last_seen_seconds$")''
+              ];
+            }
+          ];
         };
         exporters.prometheus = {
           endpoint = "127.0.0.1:${toString otel_prometheus_exporter_port}";
@@ -151,7 +176,7 @@ in {
           telemetry.metrics.level = "none";
           pipelines.metrics = {
             receivers = ["otlp"];
-            processors = ["memory_limiter"];
+            processors = ["memory_limiter" "transform/hermes"];
             exporters = ["prometheus"];
           };
         };
