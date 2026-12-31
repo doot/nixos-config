@@ -9,7 +9,8 @@ from enum import StrEnum
 from itertools import pairwise
 from pathlib import Path
 
-_ROW = re.compile(r"(\[[UDCAR][.*+-]\])\s+(#\d+)\s+(\S+)\s+(\S+)(?: -> (\S+))?")
+_ROW = re.compile(r"(\[[UDCAR][.*+-]\])\s+(#\d+)\s+(\S+)\s+(.+?)(?: -> (.+))?")
+_COPY_COUNT = re.compile(r" x(?:[2-9]|[1-9]\d+)(?=, |$)")
 _NIGHTLY_FAMILIES = (
     ("WezTerm", re.compile(r"wezterm(?:-headless|-terminfo)?")),
     ("Neovim", re.compile(r"neovim(?:-unwrapped)?|tree-sitter-\S+-neovim")),
@@ -163,13 +164,25 @@ class Changelog:
     :ivar header: Generation paths for retrieving the full diff.
     :ivar sections: Package categories in source order.
     :ivar nightlies: Grouped nightly updates.
+    :ivar count_changes: Rows where only the number of copies of existing versions changed.
     :ivar closure: Closure size summary.
     """
 
     header: str
     sections: tuple[Section, ...]
     nightlies: tuple[NightlyGroup, ...]
+    count_changes: tuple[str, ...]
     closure: str
+
+    @staticmethod
+    def _count_only(line: str) -> bool:
+        row = _ROW.fullmatch(line)
+        if not row:
+            return False
+        status, _, _, before, after = row.groups()
+        if status not in ("[C.]", "[C*]") or not after or before == after:
+            return False
+        return _COPY_COUNT.sub("", before) == _COPY_COUNT.sub("", after)
 
     @classmethod
     def parse(cls, diff: str, families: tuple[Nightly, ...]) -> "Changelog":
@@ -177,7 +190,7 @@ class Changelog:
 
         :param diff: Uncolored nvd output.
         :param families: Verified nightly transitions.
-        :returns: Report with matched rows moved into the nightly summary.
+        :returns: Report with nightly updates and count-only changes grouped separately.
         """
         body, marker, tail = diff.partition("\nClosure size:")
         lines = body.split("\n")
@@ -185,11 +198,20 @@ class Changelog:
         starts = [i for i, line in enumerate(lines) if line in Category]
         starts.append(len(lines))
         sections = []
+        count_changes = []
         for start, end in pairwise(starts):
-            rows = tuple(lines[i] for i in range(start + 1, end) if i not in moved)
+            category = Category(lines[start])
+            rows = []
+            for i in range(start + 1, end):
+                if i in moved:
+                    continue
+                if category == Category.VERSIONS and cls._count_only(lines[i]):
+                    count_changes.append(lines[i])
+                else:
+                    rows.append(lines[i])
             total = sum(line.startswith("[") for line in lines[start + 1 : end])
-            sections.append(Section(Category(lines[start]), total, rows))
-        return cls("\n".join(lines[: starts[0]]), tuple(sections), nightlies, marker.removeprefix("\n") + tail)
+            sections.append(Section(category, total, tuple(rows)))
+        return cls("\n".join(lines[: starts[0]]), tuple(sections), nightlies, tuple(count_changes), marker.removeprefix("\n") + tail)
 
     def _preview(self, budget: int) -> bytes:
         sections = {section.category: section for section in self.sections}
@@ -211,17 +233,24 @@ class Changelog:
     def _join(*parts: bytes) -> bytes:
         return b"\n".join(filter(None, parts))
 
-    def _footer(self, label_budget: int = sys.maxsize) -> bytes:
+    def _footer(self, detail_budget: int = sys.maxsize) -> bytes:
         chunks = [b"Nightly updates:"] if self.nightlies else []
         for group in self.nightlies:
             family = group.family
             chunks.append(f"\n{family.name}: {family.before} -> {family.after}".encode())
             for label in group.labels():
-                if len(label) > label_budget:
+                if len(label) > detail_budget:
                     break
                 chunks.append(label)
-                label_budget -= len(label)
-        return self._join(b"".join(chunks), self.closure.encode())
+                detail_budget -= len(label)
+        counts = [f"Same-version count changes: {len(self.count_changes)}".encode()] if self.count_changes else []
+        for line in self.count_changes:
+            row = f"\n{line}".encode()
+            if len(row) > detail_budget:
+                break
+            counts.append(row)
+            detail_budget -= len(row)
+        return self._join(b"".join(chunks), b"".join(counts), self.closure.encode())
 
     def render(self, limit: int) -> bytes:
         """Keep full reports in source order and prioritize updates in previews.
@@ -237,8 +266,15 @@ class Changelog:
             return full
 
         totals = {section.category: section.total for section in self.sections}
-        counts = " | ".join(f"{category} {totals.get(category, 0)}" for category in Category if category != Category.SELECTION or category in totals)
-        summary = self._join(header, counts.encode())
+        counts = []
+        for category in Category:
+            if category == Category.SELECTION and category not in totals:
+                continue
+            count = f"{category} {totals.get(category, 0)}"
+            if category == Category.VERSIONS and self.count_changes:
+                count += f" ({len(self.count_changes)} count-only)"
+            counts.append(count)
+        summary = self._join(header, " | ".join(counts).encode())
         compact = self._footer(0)
         # ntfy treats equality as an attachment. Reserve the widest possible byte count.
         budget = limit - 1 - len(self._join(summary, _OMISSION_NOTICE % len(full), compact))

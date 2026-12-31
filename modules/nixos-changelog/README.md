@@ -7,7 +7,9 @@ place.
 
 ## Upgrade results
 
-The `nixos-upgrade.service` hooks record the selected profile, UTC start time and systemd invocation ID in `/var/lib/nixos-upgrade-report`. Reporting is best effort and does not change the upgrade result.
+The `nixos-upgrade.service` hooks record the selected profile, UTC start time and systemd invocation ID in
+`/var/lib/nixos-upgrade-report`. Reporting is best effort and does not change the upgrade result. Direct
+`nixos-rebuild` and `nrb` calls run outside this service.
 
 - **Success:** compare the before and after generations with `nvd`. No change of profile, no matching snapshot, or no package version changes, additions or removals means no post.
 - **Failure:** post the service result, exit status if available, and the invocation-specific `journalctl` command instead
@@ -22,17 +24,23 @@ Each generation records flake versions in `etc/nixos-changelog/nightlies.json`. 
 Paired additions and removals can represent a revision change. Unpaired rows, stable packages and transitions without both
 manifests stay in the ordinary diff. Nightly-only changes still produce an entry.
 
+`nvd` lists changes in the number of copies of a package under `Version changes:`. If the versions and selection
+state are unchanged, the report moves those rows to `Same-version count changes:` after the nightly updates.
+Adding or removing a version still counts as a version change.
+
 ## Transport and identity
 
 `common/ntfy.nix` sets the server and publisher limit to 32,768 bytes.
 [ntfy treats equality as reaching the limit](https://github.com/binwiederhier/ntfy/blob/v2.38.3/util/peek.go#L24-L37),
 so the final UTF-8 body must fit in 32,767 bytes. Oversized reports show the original `nvd` category counts, including
-rows grouped as nightlies. The preview prioritizes version changes, additions, removals, then selection changes. It
-retains the profile paths, omitted byte count and compact nightly and closure summaries. Run `nvd diff OLD NEW` on
+rows grouped as nightlies, and identify the count-only subset. The preview prioritizes version changes, additions,
+removals, then selection changes. Nightly package labels and count-only rows use the remaining space, in that order.
+It retains the profile paths, omitted byte count and compact nightly and closure summaries. Run `nvd diff OLD NEW` on
 the named host while both profile links exist to see the complete diff. The reader never follows attachment URLs.
 For old file-only entries, it suggests checking the host journal.
 
-Atom `updated` uses the ntfy publication time in UTC, not the poll time. The feed URL is the feed ID; each entry appends `#` and the ntfy message ID. Separate attempts have separate IDs even within the same second.
+Atom entries use the ntfy publication time in UTC for both `published` and `updated`, not the poll time. The feed URL
+is the feed ID; each entry appends `#` and the ntfy message ID. Separate attempts have separate IDs even within the same second.
 
 ## Verification
 

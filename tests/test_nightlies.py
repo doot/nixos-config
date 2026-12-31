@@ -45,6 +45,42 @@ class Nightlies(unittest.TestCase):
         grouped = f"Nightly updates:\nWezTerm: {OLD} -> {NEW}\n  [U.] #6 wezterm, [U*] #7 wezterm-headless, [U.] #8 wezterm-terminfo\n"
         self.assertEqual(self._format(regular + wezterm + added + CLOSURE, {"wezterm": OLD}, {"wezterm": NEW}), regular + added + grouped + CLOSURE)
 
+    def test_same_version_counts(self) -> None:
+        """Keep mixed versions and selection changes visible above count-only rows."""
+        counts = """[C*]  #01  alejandra  5.0.0 -> 5.0.0 x2
+[C.]  #02  bash       5.3p20 x2 -> 5.3p20 x3
+[C*]  #03  fzf        0.76.0 x12, 0.76.0-man -> 0.76.0, 0.76.0-man
+"""
+        versions = """[C.]  #04  lz4        1.10.0-lib x2 -> 1.10.0-lib x2, 1.11.1-lib
+[C*]  #05  glibc      2.44-57, 2.44-79 -> 2.44-79, 2.44-94
+[C+]  #06  selected   1 -> 1 x2
+"""
+        nightly = f"[U*]  #07  wezterm    {OLD} -> {NEW}\n"
+        added = "Added packages:\n[A+]  #1  glow  3.1.0\n"
+        diff = PROFILES + "Version changes:\n" + counts + versions + nightly + added + CLOSURE
+        grouped = f"Nightly updates:\nWezTerm: {OLD} -> {NEW}\n  [U*] #07 wezterm\n"
+        expected = PROFILES + "Version changes:\n" + versions + added + grouped + "Same-version count changes: 3\n" + counts + CLOSURE
+        self.assertEqual(self._format(diff, {"wezterm": OLD}, {"wezterm": NEW}), expected)
+        self.assertEqual(self._format("Version changes:\n" + counts + CLOSURE, None, {}), "Same-version count changes: 3\n" + counts + CLOSURE)
+
+    def test_oversized_count_changes(self) -> None:
+        """A long list of duplicate builds must not crowd out upgrades or additions."""
+        counts = [f"[C.] #{i} lib{i} 1 x2 -> 1" for i in range(1, 51)]
+        update = "[U*] #51 example 1 -> 2"
+        added = "[A+] #1 glow 3.1.0"
+        diff = "\n".join([PROFILES + "Version changes:", *counts, update, "Added packages:", added, CLOSURE])
+        full = self._format(diff, None, {})
+        preview = self._format(diff, None, {}, 512)
+        self.assertLess(len(preview.encode()), 512)
+        self.assertIn("Version changes: 51 (50 count-only) | Added packages: 1 | Removed packages: 0", preview)
+        self.assertIn(f"Version changes:\n{update}\nAdded packages:\n{added}", preview)
+        self.assertIn(f"Same-version count changes: 50\n{counts[0]}\n", preview)
+        self.assertNotIn(counts[-1], preview)
+        lines = preview.removeprefix(PROFILES).splitlines()
+        notice = next(line for line in lines if "bytes omitted;" in line)
+        kept = PROFILES + "\n".join(line for line in lines[1:] if line != notice)
+        self.assertEqual(int(notice.split()[1]), len(full.encode()) - len(kept.encode()))
+
     def test_only_nightly_versions(self) -> None:
         """Report both families without leaving an empty version heading."""
         diff = f"""{PROFILES}Version changes:
