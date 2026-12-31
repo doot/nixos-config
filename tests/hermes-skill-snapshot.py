@@ -5,12 +5,17 @@ import os
 import stat
 from pathlib import Path
 
+from hermes_cli.config_home import MANAGED_REQUIRED_SUBDIRS
 from tools.skill_manager_tool import skill_manage
 
 scratch = Path(os.environ["TMPDIR"]).resolve()
-skills = Path(os.environ["HERMES_HOME"]) / "skills"
-if not skills.resolve().is_relative_to(scratch):
+home = Path(os.environ["HERMES_HOME"])
+skills = home / "skills"
+managed_dirs = [home / subdir for subdir in MANAGED_REQUIRED_SUBDIRS]
+if not all(path.resolve().is_relative_to(scratch) for path in (home, skills, *managed_dirs)):
     raise RuntimeError("Expected a disposable Hermes profile under TMPDIR")
+for directory in managed_dirs:
+    directory.mkdir(exist_ok=True)
 
 name = "rollback-probe"
 category = skills / "devops"
@@ -37,7 +42,7 @@ def _manifest() -> dict:
 
 assert stat.S_IMODE(skills.stat().st_mode) == 0o700
 created = _batch({"action": "create", "category": category.name, "content": content})
-assert created["success"], created
+assert created["success"] and document.is_file(), created
 assets = skill / "assets"
 assets.mkdir()
 (assets / "data").write_bytes(b"original")
