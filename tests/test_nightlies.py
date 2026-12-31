@@ -181,9 +181,11 @@ Neovim: d7178fb -> {new}
                 self.assertEqual(self._format(diff, old, new), diff)
 
     def test_incomplete_diff_is_not_truncated(self) -> None:
-        """Keep the last package row when the closure summary is missing."""
-        diff = PROFILES + f"Version changes:\n[U*]  #1  wezterm  {OLD} -> {NEW}"
-        self.assertEqual(self._format(diff, {"wezterm": OLD}, {"wezterm": NEW}), diff)
+        """Keep the final row ungrouped when the closure summary is missing."""
+        for row in (f"[U*]  #1  wezterm  {OLD} -> {NEW}", "[C.]  #1  example  1.0 x2 -> 1.0"):
+            with self.subTest(row=row):
+                diff = f"{PROFILES}Version changes:\n{row}"
+                self.assertEqual(self._format(diff, {"wezterm": OLD}, {"wezterm": NEW}), diff)
 
 
 if __name__ == "__main__":
