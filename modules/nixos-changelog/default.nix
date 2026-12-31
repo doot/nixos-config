@@ -75,7 +75,7 @@
             color = "#06b6d4"
         elif line.startswith("&lt;&lt;&lt;") or line.startswith("&gt;&gt;&gt;") or line.startswith("Closure size:"):
             color = "#9ca3af"
-        elif line.startswith(("Version changes:", "Added packages:", "Removed packages:", "Nightly updates:")):
+        elif line.startswith(("Version changes:", "Added packages:", "Removed packages:", "Nightly updates:", "Same-version count changes:")):
             return f'<span style="font-weight:bold">{line}</span>'
         else:
             return line
@@ -99,6 +99,7 @@
         f"""  <entry>
         <id>{FEED_URL}#{xml_escape(m["id"])}</id>
         <title>{xml_escape(m.get("title", "NixOS update"))}</title>
+        <published>{to_rfc3339(m.get("time", 0))}</published>
         <updated>{to_rfc3339(m.get("time", 0))}</updated>
         <content type="html">{render_content(m.get("message", ""))}</content>
       </entry>"""

@@ -100,6 +100,7 @@ sanitized, new, old = feed.findall("{*}entry")
 assert "".join(ET.fromstring(_required_text(sanitized, "content")).itertext()) == "Change: <tag> & \ufffd"
 assert old.findtext("{*}id") == f"{feed_id}#expired"
 assert old.findtext("{*}updated") == "2026-12-17T13:12:44Z"
+assert old.findtext("{*}published") == "2026-12-17T13:12:44Z"
 content = _required_text(old, "content")
 assert placeholder not in content and "nixos-upgrade" in content, content
 assert new.findtext("{*}title") == current["title"]
@@ -156,6 +157,7 @@ assert feed.findtext("{*}updated") == entries[0].findtext("{*}updated")
 for entry in entries:
     event = expected.pop(_required_text(entry, "id"))
     published = datetime.fromtimestamp(event["time"], tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert entry.findtext("{*}published") == published
     assert entry.findtext("{*}updated") == published
     assert entry.findtext("{*}title") == event["title"]
     body = ET.fromstring(_required_text(entry, "content[@type='html']"))

@@ -13,3 +13,9 @@ updates:
       interval: "weekly"
     assignees:
       - "doot"
+  - package-ecosystem: "uv"
+    directory: "/scripts"
+    schedule:
+      interval: "weekly"
+    assignees:
+      - "doot"

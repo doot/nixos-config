@@ -4,6 +4,7 @@
   network = import ../common/network.nix;
   fqdn = network.hosts.nix-media-docker.fqdn;
   otlpHost = "otlp.${fqdn}";
+  tracesEndpoint = "https://${otlpHost}/v1/traces";
   settings = inputs.self.nixosConfigurations.nix-slopfucker.config.containers.hermes.config.services.hermes-agent.settings;
   cfg =
     (lib.nixosSystem {
@@ -41,8 +42,8 @@ in
   "Alternative authentication providers must remain disabled";
   assert lib.assertMsg (!settings.telemetry.shared_metrics.enabled && !settings.telemetry.shared_metrics.send)
   "Shared metrics collection and sending must remain disabled";
-  assert lib.assertMsg (settings.monitoring.export.otlp.endpoint == "https://${otlpHost}/v1/metrics")
-  "Gateway metrics must use the HTTPS endpoint tested by nginx";
+  assert lib.assertMsg (settings.monitoring.export.otlp.endpoint == tracesEndpoint)
+  "Hermes must send spans to ${tracesEndpoint}";
     pkgs.runCommand "hermes-webapp-tests" {
       nativeBuildInputs = [pkgs.python3 pkgs.nginx pkgs.openssl pkgs.apacheHttpd];
       PYTHONPATH = inputs.hermes-agent.outPath;

@@ -259,6 +259,18 @@ in {
       hermesCfg = config.services.hermes-agent;
       copilotSrc = "${inputs.hermes-labs-plugins}/github-copilot";
       copilotEtc = "hermes/plugins/github-copilot";
+      # MCP 1.30 adds issuer to the stored client (NixOS/nixpkgs#609134).
+      mcpNixos = pkgs.mcp-nixos.override {
+        python3Packages = pkgs.python3Packages.overrideScope (final: prev: {
+          fastmcp = prev.fastmcp.overridePythonAttrs (old: {
+            patches =
+              (old.patches or [])
+              ++ lib.optional (old.version == "3.4.7" && final.mcp.version == "1.30.0") ./fastmcp-issuer.patch
+              # Drop once FastMCP's session tests no longer race ping replies against disconnect.
+              ++ lib.optional (builtins.elem old.version ["3.4.7" "3.4.18"]) ./fastmcp-ping.patch;
+          });
+        });
+      };
       # The CLI is self-contained; Hermes does not need Karakeep's web server and workers.
       karakeepCli = pkgs.runCommand "karakeep-cli-${pkgs.karakeep.version}" {nativeBuildInputs = [pkgs.makeWrapper];} ''
         install -Dm444 ${pkgs.karakeep}/lib/karakeep/apps/cli/dist/index.mjs "$out/lib/karakeep.mjs"
@@ -343,7 +355,7 @@ in {
         btop
         dig
         iperf3
-        mcp-nixos
+        mcpNixos
         shellcheck
         lua-language-server
         basedpyright
@@ -416,7 +428,23 @@ in {
       # ── THE Hermes config — single source of truth, defined once, here ────
       services.hermes-agent = {
         enable = true;
-        package = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.minimal;
+        # The launcher wraps a uv2nix wheel. Remove the override when stock Hermes passes the OTLP check.
+        package = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.minimal.override ({uv2nix, ...}: let
+          patchHermesWheel = _: prev:
+            lib.optionalAttrs (prev ? hermes-agent) {
+              hermes-agent = prev.hermes-agent.overrideAttrs (old: {
+                patches = (old.patches or []) ++ [./hermes-otlp.patch];
+                patchFlags = (old.patchFlags or ["-p1"]) ++ ["--fuzz=0"];
+              });
+            };
+        in {
+          uv2nix = lib.recursiveUpdate uv2nix {
+            lib.workspace.loadWorkspace = args: let
+              workspace = uv2nix.lib.workspace.loadWorkspace args;
+            in
+              workspace // {mkPyprojectOverlay = opts: lib.composeExtensions (workspace.mkPyprojectOverlay opts) patchHermesWheel;};
+          };
+        });
         extraDependencyGroups = ["matrix" "matrix-e2ee" "otlp"];
 
         # CLI on the container PATH + HERMES_HOME exported, so the machinectl
@@ -509,12 +537,13 @@ in {
             install_id = "8c10aa3f-93ed-49df-b2b2-a6360267c9cc";
             gateway_health_export = {
               enabled = true;
-              diagnostic_events_enabled = false;
-              warning_error_events_enabled = false;
+              diagnostic_events_enabled = true;
+              warning_error_events_enabled = true;
             };
             export.otlp = {
               enabled = true;
-              endpoint = "https://otlp.${nmdFqdn}/v1/metrics";
+              # Hermes uses this URL verbatim for spans and derives the other two paths.
+              endpoint = "https://otlp.${nmdFqdn}/v1/traces";
             };
           };
           telemetry.shared_metrics = {
@@ -589,7 +618,7 @@ in {
             sampling.enabled = false;
           };
           nixos = {
-            command = "${pkgs.mcp-nixos}/bin/mcp-nixos";
+            command = lib.getExe mcpNixos;
             args = ["--"];
           };
           # TODO: Re-enable after memory issues are sorted out. Each spawned process consumes 4-8 GB of memory, even before it does anything...

@@ -119,6 +119,11 @@
     host_nmd = "nix-media-docker";
     host_nsf = "nix-shitfucker";
     host_slop = "nix-slopfucker";
+    systemPackage = config: name:
+      nixpkgs.lib.findSingle (pkg: pkg.pname or null == name)
+      (throw "Missing system package: ${name}")
+      (throw "Multiple system packages named ${name}")
+      config.environment.systemPackages;
     inherit (import ./common/network.nix) domain;
     unstableOverlay = {
       nixpkgs.overlays = [
@@ -179,10 +184,16 @@
       otel-collector = self.nixosConfigurations.${host_nmd}.config.system.build.opentelemetryCollectorConfig;
       hermes-state-init = import ./tests/hermes-state-init.nix {inherit inputs;};
       hermes-catalog = import ./tests/hermes-catalog.nix {inherit inputs;};
+      hermes-otlp = import ./tests/hermes-otlp.nix {
+        inherit hermes-agent;
+        host = self.nixosConfigurations.${host_slop};
+      };
       hermes-lcm = import ./tests/hermes-lcm.nix {host = self.nixosConfigurations.${host_slop};};
       hermes-skill-snapshot = import ./tests/hermes-skill-snapshot.nix {inherit inputs;};
       hermes-firewall = (import ./tests/hermes-firewall.nix {inherit inputs;}).check;
       karakeep-mcp = import ./tests/karakeep-mcp.nix {host = self.nixosConfigurations.${host_slop};};
+      mcp-nixos = systemPackage self.nixosConfigurations.${host_slop}.config.containers.hermes.config "mcp-nixos";
+      waypaper = systemPackage self.nixosConfigurations.${host_nsf}.config "waypaper";
     };
 
     nixosConfigurations = {
