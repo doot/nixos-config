@@ -78,6 +78,13 @@ in {
         # TODO: for now database exists in default of /var/lib/grafana/data/grafana.db and is not backed up, except for snapshots. Get a proper set up working. Fucking permissions.
         # database.path = "/docker-nfs/monitoring/grafana/grafana.db";
         analytics.reporting_enabled = false;
+        # Grafana skips major upgrades for unpinned preinstalled apps.
+        plugins.preinstall = lib.concatMapStringsSep "," (plugin: "${plugin.pname}@${plugin.version}") (with pkgs.unstable-small.grafanaPlugins; [
+          grafana-metricsdrilldown-app
+          grafana-lokiexplore-app
+          grafana-exploretraces-app
+          grafana-pyroscope-app
+        ]);
         server = {
           # Listening Address
           http_addr = "127.0.0.1";
