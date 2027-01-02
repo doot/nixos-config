@@ -26,7 +26,12 @@ in {
     arion
     distrobox
     docker-compose
-    python3
+    # NixOS/nixpkgs#607229: the Sphinx hook fixes the Python 3.14.11 documentation build.
+    (
+      if python3.version == "3.14.11" && !(python3.doc ? preBuildSphinx)
+      then builtins.removeAttrs python3 ["doc"]
+      else python3
+    )
   ];
 
   system = {
